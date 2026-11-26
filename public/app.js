@@ -144,7 +144,7 @@ function build(data) {
   geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(positions.length), 3));
   points = new THREE.Points(geometry, new THREE.PointsMaterial({
-    size: 1.6, sizeAttenuation: true, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
+    size: 2.6, sizeAttenuation: true, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
   }));
   scene.add(points);
 
@@ -156,12 +156,20 @@ function build(data) {
   }
   const lines = new THREE.BufferGeometry();
   lines.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segments), 3));
-  scene.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: css("--line-strong"), transparent: true, opacity: 0.45 })));
+  scene.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: css("--line-strong"), transparent: true, opacity: 0.22 })));
 
   selection = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: css("--text"), transparent: true, depthWrite: false }));
   selection.scale.setScalar(4);
   selection.visible = false;
   scene.add(selection);
+  // Frame all of New Eden, seen from above at an angle like the in-game map.
+  geometry.computeBoundingSphere();
+  const { center, radius } = geometry.boundingSphere;
+  controls.target.copy(center);
+  camera.far = radius * 12;
+  camera.position.set(center.x, center.y + radius * 1.1, center.z + radius * 1.3);
+  camera.updateProjectionMatrix();
+  controls.maxDistance = radius * 5;
   recolor();
 }
 
