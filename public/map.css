@@ -1,0 +1,30 @@
+/* Territory Map: layout only. Colours, type and components come from
+   base.css, the Playerbots dashboard stylesheet. */
+
+html, body { height: 100%; margin: 0; overflow: hidden; }
+.map-app { display: grid; grid-template-rows: auto 1fr; height: 100vh; position: relative; }
+.map-bar { align-items: center; background: var(--side); border-bottom: 1px solid var(--line); display: flex; gap: 14px; padding: 10px 16px; }
+.map-bar .brand { margin-right: auto; }
+.map-search { max-width: 280px; min-height: 34px; width: 100%; }
+.map-modes { display: flex; gap: 6px; }
+.map-modes .btn[aria-pressed="true"] { background: var(--accent-soft); border-color: var(--accent-line); }
+.map-stage { min-height: 0; position: relative; }
+#map { display: block; height: 100%; width: 100%; }
+.map-tooltip { background: var(--raised); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); font-size: 12.5px; padding: 6px 9px; pointer-events: none; position: absolute; transform: translate(12px, -50%); white-space: nowrap; }
+.map-tooltip small { color: var(--muted); display: block; }
+.map-legend { background: var(--bg-blur); border: 1px solid var(--line); border-radius: var(--radius-sm); bottom: 16px; font-size: 12px; left: 16px; max-height: 40vh; overflow: auto; padding: 8px 10px; position: absolute; }
+.map-legend div { align-items: center; display: flex; gap: 7px; margin: 3px 0; }
+.map-legend i { border-radius: 50%; display: inline-block; height: 9px; width: 9px; }
+.map-hint { bottom: 16px; font-size: 12px; position: absolute; right: 16px; }
+.map-drawer { bottom: 16px; margin: 0; max-width: calc(100vw - 32px); overflow: auto; position: absolute; right: 16px; top: 72px; width: 360px; }
+.map-drawer .panel-head h2 { font-size: 17px; }
+.map-drawer dl { display: grid; gap: 4px 12px; grid-template-columns: auto 1fr; margin: 0 0 12px; }
+.map-drawer dt { color: var(--muted); }
+.map-drawer dd { margin: 0; }
+.map-drawer table { border-collapse: collapse; font-size: 13px; width: 100%; }
+.map-drawer td { border-top: 1px solid var(--line-soft); padding: 5px 0; vertical-align: top; }
+.map-drawer td + td { color: var(--muted); padding-left: 10px; text-align: right; }
+.sec-high { color: var(--sec-high); }
+.sec-low { color: var(--sec-low); }
+.sec-null { color: var(--sec-null); }
+@media (max-width: 760px) { .map-modes, .map-hint { display: none; } .map-drawer { left: 16px; top: auto; width: auto; max-height: 55vh; } }

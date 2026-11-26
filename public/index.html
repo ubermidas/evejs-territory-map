@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>EveJS Territory Map</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/base.css">
+  <link rel="stylesheet" href="/map.css">
+  <script type="module" src="/app.js"></script>
+</head>
+<body>
+  <div class="map-app">
+    <header class="map-bar">
+      <div class="brand"><span class="brand-text"><strong>Territory Map</strong><small>EveJS Playerbots</small></span></div>
+      <input class="field map-search" id="search" type="search" placeholder="Find a system…" autocomplete="off" spellcheck="false" aria-label="Find a system">
+      <div class="map-modes" role="group" aria-label="Colour systems by">
+        <button class="btn" type="button" data-mode="security" aria-pressed="true">Security</button>
+        <button class="btn" type="button" data-mode="sovereignty" aria-pressed="false">Sovereignty</button>
+        <button class="btn" type="button" data-mode="bots" aria-pressed="false">Bots</button>
+      </div>
+      <div class="server-status" title="Connection to EveJS">
+        <span id="live-dot" class="live-dot paused"></span>
+        <span class="server-status-text"><strong id="live-state">Connecting…</strong><small id="live-time"></small></span>
+      </div>
+    </header>
+    <main class="map-stage">
+      <canvas id="map" aria-label="3D starmap of New Eden"></canvas>
+      <div class="map-tooltip" id="tooltip" hidden></div>
+      <div class="map-legend" id="legend"></div>
+      <p class="map-hint muted">Drag to rotate · right-drag to pan · scroll to zoom · click a system</p>
+    </main>
+    <aside class="map-drawer panel" id="drawer" hidden aria-live="polite"></aside>
+  </div>
+</body>
+</html>

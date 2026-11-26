@@ -1,0 +1,25 @@
+# Territory Map add-on: its own container, next to Playerbots. Installed to
+# addons/territory-map/ in the EveJS folder and started by install.py.
+services:
+  territory-map:
+    image: evejs-local
+    pull_policy: never
+    entrypoint: ["node", "/addon/server.js"]
+    command: []
+    depends_on:
+      server:
+        condition: service_healthy
+    environment:
+      EVEJS_PLAYER_BOTS_ADDON_URL: http://server:26004
+      EVEJS_PLAYER_BOTS_ADDON_TOKEN: ${EVEJS_PLAYER_BOTS_ADDON_TOKEN:-}
+      TERRITORY_MAP_PORT: "8090"
+      NODE_OPTIONS: --max-old-space-size=128
+    volumes:
+      - ./addons/territory-map:/addon:ro
+    networks:
+      - default
+    ports:
+      - "${EVEJS_TERRITORY_MAP_BIND:-127.0.0.1}:${EVEJS_TERRITORY_MAP_PORT:-8090}:8090"
+    restart: unless-stopped
+    stop_grace_period: 5s
+    mem_limit: 192m

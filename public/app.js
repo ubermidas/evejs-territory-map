@@ -1,0 +1,306 @@
+// Territory Map: a 3D starmap of New Eden from EveJS's own static data, with
+// the Playerbots pilots in each system and live sovereignty.
+import * as THREE from "./vendor/three.module.min.js";
+import { OrbitControls } from "./vendor/OrbitControls.js";
+
+const SCALE = 1e-15;            // EVE metres to scene units (New Eden is about 200 units across)
+const KSPACE_MAX_ID = 31000000; // wormhole and abyssal systems are not on the starmap
+const LIVE_MS = 15000;
+
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+const state = { mode: "security", systems: [], byID: new Map(), byName: new Map(), live: null, selected: null, hovered: -1 };
+
+// ---------------------------------------------------------------- scene
+
+const canvas = $("map");
+const renderer = new THREE.WebGLRenderer({ canvas, antialias: true });
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(css("--bg") || "#000");
+const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 5000);
+camera.position.set(0, 160, 220);
+const controls = new OrbitControls(camera, canvas);
+controls.enableDamping = true;
+controls.dampingFactor = 0.08;
+controls.zoomSpeed = 1.2;
+
+function dotTexture() {
+  const size = 64;
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const g = c.getContext("2d");
+  const gradient = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
+  gradient.addColorStop(0, "rgba(255,255,255,1)");
+  gradient.addColorStop(0.35, "rgba(255,255,255,.9)");
+  gradient.addColorStop(1, "rgba(255,255,255,0)");
+  g.fillStyle = gradient;
+  g.fillRect(0, 0, size, size);
+  return new THREE.CanvasTexture(c);
+}
+
+let points = null;
+let selection = null;
+const raycaster = new THREE.Raycaster();
+const pointer = new THREE.Vector2();
+
+function resize() {
+  const { clientWidth: width, clientHeight: height } = canvas;
+  renderer.setSize(width, height, false);
+  camera.aspect = width / Math.max(1, height);
+  camera.updateProjectionMatrix();
+}
+
+function frame() {
+  controls.update();
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ---------------------------------------------------------------- colours
+
+function securityColor(sec) {
+  if (sec >= 0.5) return new THREE.Color(css("--sec-high")).lerp(new THREE.Color(css("--accent")), (sec - 0.5) * 2);
+  if (sec > 0) return new THREE.Color(css("--sec-low"));
+  return new THREE.Color(css("--sec-null"));
+}
+
+function ownerColor(id) {
+  // A stable colour per owner, so an alliance keeps its colour between visits.
+  let h = 2166136261;
+  for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
+  return new THREE.Color().setHSL(((h >>> 0) % 360) / 360, 0.75, 0.58);
+}
+
+function ownerOf(id) {
+  const sov = state.live?.sovereignty?.[id];
+  if (!sov) return null;
+  const [allianceID, corporationID] = sov;
+  return allianceID
+    ? { id: `a${allianceID}`, name: state.live.alliances[allianceID] || `Alliance ${allianceID}` }
+    : { id: `c${corporationID}`, name: state.live.corporations[corporationID] || `Corporation ${corporationID}` };
+}
+
+function colorFor(system) {
+  const dim = new THREE.Color(css("--faint"));
+  if (state.mode === "security") return securityColor(system.sec);
+  if (state.mode === "sovereignty") {
+    const owner = ownerOf(system.id);
+    return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.6);
+  }
+  const count = state.live?.bots?.[system.id]?.length || 0;
+  if (!count) return dim.multiplyScalar(0.5);
+  return new THREE.Color(css("--accent")).lerp(new THREE.Color(css("--warn")), Math.min(1, Math.log10(count) / 2));
+}
+
+function recolor() {
+  if (!points) return;
+  const colors = points.geometry.getAttribute("color");
+  state.systems.forEach((system, index) => {
+    const c = colorFor(system);
+    colors.setXYZ(index, c.r, c.g, c.b);
+  });
+  colors.needsUpdate = true;
+  renderLegend();
+}
+
+function renderLegend() {
+  const rows = [];
+  if (state.mode === "security") {
+    rows.push([css("--accent"), "1.0 high security"], [css("--sec-high"), "0.5 high security"],
+      [css("--sec-low"), "0.1–0.4 low security"], [css("--sec-null"), "0.0 and below, null security"]);
+  } else if (state.mode === "sovereignty") {
+    const counts = new Map();
+    for (const system of state.systems) {
+      const owner = ownerOf(system.id);
+      if (owner) counts.set(owner.id, { name: owner.name, n: (counts.get(owner.id)?.n || 0) + 1 });
+    }
+    const top = [...counts].sort((a, b) => b[1].n - a[1].n).slice(0, 12);
+    if (!top.length) rows.push([css("--faint"), "No sovereignty held"]);
+    for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`]);
+  } else {
+    rows.push([css("--accent"), "1 pilot"], [css("--warn"), "100+ pilots"], [css("--faint"), "No pilots"]);
+  }
+  $("legend").innerHTML = rows.map(([color, label]) => `<div><i style="background:${esc(color)}"></i>${esc(label)}</div>`).join("");
+}
+
+// ---------------------------------------------------------------- map build
+
+function build(data) {
+  const names = data.names || {};
+  for (const [id, name, x, y, z, sec, regionID, constellationID] of data.systems) {
+    if (id >= KSPACE_MAX_ID) continue;
+    const system = { id, name, sec, regionID, constellationID, region: names[regionID] || "", index: state.systems.length,
+      position: new THREE.Vector3(x * SCALE, y * SCALE, -z * SCALE) };
+    state.systems.push(system);
+    state.byID.set(id, system);
+    state.byName.set(name.toLowerCase(), system);
+  }
+  const positions = new Float32Array(state.systems.length * 3);
+  state.systems.forEach((system, index) => system.position.toArray(positions, index * 3));
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(positions.length), 3));
+  points = new THREE.Points(geometry, new THREE.PointsMaterial({
+    size: 1.6, sizeAttenuation: true, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
+  }));
+  scene.add(points);
+
+  const segments = [];
+  for (const [from, to] of data.links) {
+    const a = state.byID.get(from);
+    const b = state.byID.get(to);
+    if (a && b) segments.push(a.position.x, a.position.y, a.position.z, b.position.x, b.position.y, b.position.z);
+  }
+  const lines = new THREE.BufferGeometry();
+  lines.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segments), 3));
+  scene.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: css("--line-strong"), transparent: true, opacity: 0.45 })));
+
+  selection = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: css("--text"), transparent: true, depthWrite: false }));
+  selection.scale.setScalar(4);
+  selection.visible = false;
+  scene.add(selection);
+  recolor();
+}
+
+// ---------------------------------------------------------------- picking
+
+function pick(event) {
+  const rect = canvas.getBoundingClientRect();
+  pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
+  raycaster.params.Points.threshold = Math.max(0.4, camera.position.distanceTo(controls.target) / 220);
+  raycaster.setFromCamera(pointer, camera);
+  const hit = points && raycaster.intersectObject(points)[0];
+  return hit ? state.systems[hit.index] : null;
+}
+
+function secClass(sec) {
+  return sec >= 0.5 ? "sec-high" : sec > 0 ? "sec-low" : "sec-null";
+}
+
+canvas.addEventListener("pointermove", (event) => {
+  const system = pick(event);
+  const tip = $("tooltip");
+  if (!system) { tip.hidden = true; canvas.style.cursor = ""; return; }
+  const bots = state.live?.bots?.[system.id]?.length || 0;
+  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span><small>${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}</small>`;
+  tip.style.left = `${event.offsetX}px`;
+  tip.style.top = `${event.offsetY}px`;
+  tip.hidden = false;
+  canvas.style.cursor = "pointer";
+});
+
+let downAt = null;
+canvas.addEventListener("pointerdown", (event) => { downAt = [event.clientX, event.clientY]; });
+canvas.addEventListener("pointerup", (event) => {
+  // A click, not the end of a drag.
+  if (!downAt || Math.hypot(event.clientX - downAt[0], event.clientY - downAt[1]) > 4) return;
+  const system = pick(event);
+  if (system) select(system, false);
+});
+
+function select(system, fly) {
+  state.selected = system;
+  selection.position.copy(system.position);
+  selection.visible = true;
+  if (fly) {
+    const offset = camera.position.clone().sub(controls.target).setLength(28);
+    controls.target.copy(system.position);
+    camera.position.copy(system.position).add(offset);
+  }
+  renderDrawer();
+}
+
+function renderDrawer() {
+  const system = state.selected;
+  const drawer = $("drawer");
+  if (!system) { drawer.hidden = true; return; }
+  const bots = (state.live?.bots?.[system.id] || []).slice().sort((a, b) => String(a[1]).localeCompare(String(b[1])));
+  const owner = ownerOf(system.id);
+  const corp = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${id}` : "");
+  drawer.innerHTML = `
+    <div class="panel-head"><div><h2>${esc(system.name)}</h2><p><span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span>${system.region ? ` · ${esc(system.region)}` : ""}</p></div>
+      <button class="btn" type="button" id="drawer-close" aria-label="Close">Close</button></div>
+    <div class="panel-body">
+      <dl>
+        <dt>System ID</dt><dd>${system.id}</dd>
+        <dt>Sovereignty</dt><dd>${owner ? esc(owner.name) : "<span class=\"muted\">None</span>"}</dd>
+        <dt>Pilots</dt><dd>${bots.length}</dd>
+      </dl>
+      ${bots.length ? `<table><tbody>${bots.map(([, name, corporationID, docked]) =>
+        `<tr><td>${esc(name)}<br><span class="muted">${esc(corp(corporationID))}</span></td><td>${docked ? "Docked" : "In space"}</td></tr>`).join("")}</tbody></table>`
+        : `<p class="muted">No Playerbots pilots here.</p>`}
+    </div>`;
+  drawer.hidden = false;
+  $("drawer-close").addEventListener("click", () => { state.selected = null; selection.visible = false; drawer.hidden = true; });
+}
+
+// ---------------------------------------------------------------- controls
+
+for (const button of document.querySelectorAll("[data-mode]")) {
+  button.addEventListener("click", () => {
+    state.mode = button.dataset.mode;
+    for (const other of document.querySelectorAll("[data-mode]")) other.setAttribute("aria-pressed", String(other === button));
+    recolor();
+  });
+}
+
+$("search").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter") return;
+  const text = event.target.value.trim().toLowerCase();
+  const system = state.byName.get(text) || state.systems.find((s) => s.name.toLowerCase().startsWith(text));
+  if (system) select(system, true);
+});
+
+// ---------------------------------------------------------------- data
+
+async function getJSON(url) {
+  const response = await fetch(url, { cache: "no-store" });
+  if (!response.ok) throw new Error((await response.json().catch(() => ({}))).message || `HTTP ${response.status}`);
+  return response.json();
+}
+
+function setStatus(ok, text) {
+  $("live-dot").className = `live-dot${ok ? "" : " down"}`;
+  $("live-state").textContent = ok ? "Live" : "EveJS is busy";
+  $("live-time").textContent = text;
+}
+
+async function refreshLive() {
+  if (!document.hidden) {
+    try {
+      state.live = await getJSON("/api/map/live");
+      setStatus(true, `Updated ${new Date().toLocaleTimeString()}`);
+      if (state.mode !== "security") recolor();
+      if (state.selected) renderDrawer();
+    } catch (error) {
+      setStatus(false, state.live ? "Showing the last data" : error.message);
+    }
+  }
+  setTimeout(refreshLive, LIVE_MS);
+}
+
+async function start() {
+  resize();
+  window.addEventListener("resize", resize);
+  requestAnimationFrame(frame);
+  for (;;) {
+    try {
+      build(await getJSON("/api/map/static"));
+      break;
+    } catch (error) {
+      setStatus(false, `Waiting for EveJS: ${error.message}`);
+      await new Promise((resolve) => setTimeout(resolve, 5000));
+    }
+  }
+  $("search").setAttribute("list", "system-names");
+  const list = document.createElement("datalist");
+  list.id = "system-names";
+  list.innerHTML = state.systems.map((s) => `<option value="${esc(s.name)}">`).join("");
+  document.body.append(list);
+  refreshLive();
+}
+
+start();
