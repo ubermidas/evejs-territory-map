@@ -28,3 +28,9 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .sec-low { color: var(--sec-low); }
 .sec-null { color: var(--sec-null); }
 @media (max-width: 760px) { .map-modes, .map-hint { display: none; } .map-drawer { left: 16px; top: auto; width: auto; max-height: 55vh; } }
+.map-section { align-items: center; display: flex; font-size: 14px; gap: 8px; margin: 16px 0 6px; }
+.map-contested { background: var(--bad-soft); border-radius: var(--radius-sm); color: var(--bad-text); font-size: 12px; padding: 1px 7px; }
+.map-claim { display: grid; gap: 6px; margin-top: 10px; }
+.map-claim .field { min-height: 34px; width: 100%; }
+.map-rule { font-size: 12px; margin: 6px 0 0; }
+.map-error { color: var(--bad-text); }

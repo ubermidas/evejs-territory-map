@@ -6,8 +6,10 @@ const http = require("node:http");
 
 test("relays map data with the token and keeps files inside public/", async () => {
   const seen = [];
-  const api = http.createServer((request, response) => {
-    seen.push([request.url, request.headers.authorization]);
+  const api = http.createServer(async (request, response) => {
+    let raw = "";
+    for await (const chunk of request) raw += chunk;
+    seen.push([request.url, request.headers.authorization, raw ? JSON.parse(raw) : null]);
     response.writeHead(200, { "content-type": "application/json" });
     response.end(JSON.stringify(request.url === "/v1/map/static"
       ? { systems: [[30000142, "Jita", 1, 2, 3, 0.95, 10000002, 20000020]], links: [], names: {} }
@@ -30,5 +32,12 @@ test("relays map data with the token and keeps files inside public/", async () =
   assert.match(await (await fetch(`${base}/`)).text(), /Territory Map/);
   assert.equal((await fetch(`${base}/..%2fserver.js`)).status, 404);
   assert.equal((await fetch(`${base}/api/map/live`, { method: "POST" })).status, 405);
+  const post = (headers) => fetch(`${base}/api/map/claim`, { method: "POST", headers,
+    body: JSON.stringify({ corporationID: 98000001, systemID: 30000142, extra: "dropped" }) });
+  assert.equal((await post({ "content-type": "application/json", origin: "http://evil.example" })).status, 403);
+  assert.equal((await post({ "content-type": "text/plain" })).status, 415);
+  assert.equal((await post({ "content-type": "application/json" })).status, 200);
+  const relayed = seen.find(([url]) => url === "/v1/map/claim");
+  assert.deepEqual(relayed[2], { corporationID: 98000001, systemID: 30000142 });
   server.close(); api.close();
 });

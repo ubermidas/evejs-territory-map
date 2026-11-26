@@ -31,13 +31,17 @@ function log(level, message) {
   console.log(`[territory-map] ${new Date().toISOString()} ${level} ${message}`);
 }
 
-async function upstream(pathname) {
+async function upstream(pathname, options = {}) {
   const response = await fetch(`${API}${pathname}`, {
-    headers: { authorization: `Bearer ${TOKEN}`, accept: "application/json" },
+    method: options.method || "GET",
+    headers: { authorization: `Bearer ${TOKEN}`, accept: "application/json",
+      ...(options.body ? { "content-type": "application/json" } : {}) },
+    body: options.body,
     signal: AbortSignal.timeout(TIMEOUT_MS),
   });
-  if (!response.ok) throw new Error(`Playerbots answered ${response.status}`);
-  return Buffer.from(await response.arrayBuffer());
+  if (!response.ok && !options.passStatus) throw new Error(`Playerbots answered ${response.status}`);
+  const body = Buffer.from(await response.arrayBuffer());
+  return options.passStatus ? { status: response.status, body } : body;
 }
 
 async function readStatic() {
@@ -71,6 +75,45 @@ async function serveApi(response, read) {
   }
 }
 
+function readRequestBody(request, limit = 4096) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    request.on("data", (chunk) => {
+      size += chunk.length;
+      if (size > limit) { reject(new Error("TOO_LARGE")); request.destroy(); return; }
+      chunks.push(chunk);
+    });
+    request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    request.on("error", reject);
+  });
+}
+
+// Claim management. The map listens on 127.0.0.1 by default, so whoever can
+// open it is the operator; a cross-site page must not be able to post here.
+async function serveClaim(request, response, action) {
+  const origin = request.headers.origin;
+  if (origin && origin !== `http://${request.headers.host}`) {
+    return send(response, 403, JSON.stringify({ error: "FORBIDDEN", message: "Cross-site request refused." }));
+  }
+  if (!String(request.headers["content-type"] || "").startsWith("application/json")) {
+    return send(response, 415, JSON.stringify({ error: "JSON_REQUIRED", message: "Send JSON." }));
+  }
+  let input;
+  try { input = JSON.parse(await readRequestBody(request) || "{}"); } catch (_) {
+    return send(response, 400, JSON.stringify({ error: "BAD_REQUEST", message: "Invalid JSON." }));
+  }
+  const body = JSON.stringify({ corporationID: Number(input.corporationID) || 0, systemID: Number(input.systemID) || 0 });
+  try {
+    const result = await upstream(`/v1/map/${action}`, { method: "POST", body, passStatus: true });
+    live.at = 0; // show the change on the next refresh
+    send(response, result.status, result.body);
+  } catch (error) {
+    log("WARN", `${action} failed: ${error.message}`);
+    send(response, 503, JSON.stringify({ error: "EVEJS_BUSY", message: "EveJS did not answer; try again." }));
+  }
+}
+
 function serveFile(response, pathname) {
   const relative = pathname === "/" ? "index.html" : pathname.replace(/^\/+/, "");
   const file = path.resolve(PUBLIC, relative);
@@ -84,11 +127,18 @@ function serveFile(response, pathname) {
 }
 
 const server = http.createServer((request, response) => {
-  const { pathname } = new URL(request.url, "http://localhost");
+  const { pathname, search } = new URL(request.url, "http://localhost");
+  if (request.method === "POST" && (pathname === "/api/map/claim" || pathname === "/api/map/unclaim")) {
+    return serveClaim(request, response, pathname.slice(9));
+  }
   if (request.method !== "GET") return send(response, 405, JSON.stringify({ error: "METHOD_NOT_ALLOWED" }));
   if (pathname === "/api/health") return send(response, 200, JSON.stringify({ ok: true }));
   if (pathname === "/api/map/static") return serveApi(response, readStatic);
   if (pathname === "/api/map/live") return serveApi(response, readLive);
+  if (pathname === "/api/map/corporations") {
+    const q = new URLSearchParams(search).get("q") || "";
+    return serveApi(response, () => upstream(`/v1/map/corporations?q=${encodeURIComponent(q.slice(0, 80))}`));
+  }
   return serveFile(response, pathname);
 });
 

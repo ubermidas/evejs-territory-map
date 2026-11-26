@@ -10,12 +10,19 @@ A 3D starmap of New Eden in your web browser, for EveJS servers running the
   docked or in space.
 - **Live sovereignty.** Colour the map by sovereignty holder, by security, or
   by how many pilots are in each system.
+- **Territory.** Claim systems for any corporation, bot or player, from the
+  system panel. A corporation holds up to five: the first in its
+  headquarters system (its station or one of its structures), each next one
+  a stargate jump from a system it already holds. Systems claimed by more
+  than one corporation are contested and show in red.
+- **Wars over contested systems.** When a bot corporation contests a system,
+  it declares a normal EveJS war on its rival, with the usual war bill,
+  24-hour start timer and Crimewatch rules. Its war pilots hunt rival pilots
+  in the contested systems first and patrol them when no rival is online.
 - **Same look as the Playerbots dashboard**, using its stylesheet.
 - **Its own container** (`territory-map`), so it never slows the game server.
 
-Version 0.1.0 is phase 1. Corporation territory claims (up to five
-adjacent systems per corporation), contested systems and the wars bots
-fight over them come next.
+Claims are kept by Playerbots inside EveJS, so they survive restarts.
 
 ## Requirements
 
@@ -48,9 +55,25 @@ or Playerbots file.
 | Scroll | Zoom |
 | Click a system | System details and pilots |
 | Search box | Find a system by name and fly to it |
-| Security / Sovereignty / Bots | What the system colours show |
+| Security / Sovereignty / Bots / Territory | What the system colours show |
+| Territory section of the panel | Claim the system for a corporation, or remove a claim |
 
 Wormhole and abyssal systems are left out, as on the in-game starmap.
+
+Only the operator manages claims. The map listens on 127.0.0.1 by default,
+so only someone at the server can open it; keep it that way unless you put
+it behind your own access control. Removing a corporation's headquarters
+claim removes all its claims, and removing any other claim also removes the
+ones no longer linked to headquarters.
+
+A war needs a bot corporation that owns a structure (its war headquarters),
+has a pilot who can declare war, and can pay the 100M ISK war bill. When no
+side qualifies, for example two player corporations, the system stays
+contested without a war, and the panel says why. Set
+`EVEJS_PLAYER_BOTS_TERRITORY_WARS=0` on the server to turn territory wars off.
+
+Needs Playerbots with the map API (the `territory-map-api` branch, until it
+is released).
 
 ## Development
 

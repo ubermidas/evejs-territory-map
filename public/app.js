@@ -83,9 +83,25 @@ function ownerOf(id) {
     : { id: `c${corporationID}`, name: state.live.corporations[corporationID] || `Corporation ${corporationID}` };
 }
 
+function claimantsOf(id) {
+  const out = [];
+  for (const [corporationID, systems] of Object.entries(state.live?.claims || {})) {
+    const index = systems.indexOf(id);
+    if (index >= 0) out.push({ corporationID: Number(corporationID), hq: index === 0 });
+  }
+  return out;
+}
+
+const corpName = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${id}` : "");
+
 function colorFor(system) {
   const dim = new THREE.Color(css("--faint"));
   if (state.mode === "security") return securityColor(system.sec);
+  if (state.mode === "territory") {
+    if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
+    const claim = claimantsOf(system.id)[0];
+    return claim ? ownerColor(`c${claim.corporationID}`) : dim.multiplyScalar(0.45);
+  }
   if (state.mode === "sovereignty") {
     const owner = ownerOf(system.id);
     return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.6);
@@ -120,6 +136,11 @@ function renderLegend() {
     const top = [...counts].sort((a, b) => b[1].n - a[1].n).slice(0, 12);
     if (!top.length) rows.push([css("--faint"), "No sovereignty held"]);
     for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`]);
+  } else if (state.mode === "territory") {
+    const claims = Object.entries(state.live?.claims || {}).sort((a, b) => corpName(a[0]).localeCompare(corpName(b[0])));
+    if (Object.keys(state.live?.contested || {}).length) rows.push([css("--bad"), `Contested (${Object.keys(state.live.contested).length})`]);
+    if (!claims.length) rows.push([css("--faint"), "No claims yet. Select a system to claim it."]);
+    for (const [id, systems] of claims.slice(0, 14)) rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)} (${systems.length}/5)`]);
   } else {
     rows.push([css("--accent"), "1 pilot"], [css("--warn"), "100+ pilots"], [css("--faint"), "No pilots"]);
   }
@@ -193,7 +214,7 @@ canvas.addEventListener("pointermove", (event) => {
   const tip = $("tooltip");
   if (!system) { tip.hidden = true; canvas.style.cursor = ""; return; }
   const bots = state.live?.bots?.[system.id]?.length || 0;
-  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span><small>${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}</small>`;
+  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span><small>${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}</small>`;
   tip.style.left = `${event.offsetX}px`;
   tip.style.top = `${event.offsetY}px`;
   tip.hidden = false;
@@ -210,6 +231,7 @@ canvas.addEventListener("pointerup", (event) => {
 });
 
 function select(system, fly) {
+  if (state.selected !== system) territoryUI.message = "";
   state.selected = system;
   selection.position.copy(system.position);
   selection.visible = true;
@@ -227,7 +249,7 @@ function renderDrawer() {
   if (!system) { drawer.hidden = true; return; }
   const bots = (state.live?.bots?.[system.id] || []).slice().sort((a, b) => String(a[1]).localeCompare(String(b[1])));
   const owner = ownerOf(system.id);
-  const corp = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${id}` : "");
+  const corp = corpName;
   drawer.innerHTML = `
     <div class="panel-head"><div><h2>${esc(system.name)}</h2><p><span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span>${system.region ? ` · ${esc(system.region)}` : ""}</p></div>
       <button class="btn" type="button" id="drawer-close" aria-label="Close">Close</button></div>
@@ -240,9 +262,105 @@ function renderDrawer() {
       ${bots.length ? `<table><tbody>${bots.map(([, name, corporationID, docked]) =>
         `<tr><td>${esc(name)}<br><span class="muted">${esc(corp(corporationID))}</span></td><td>${docked ? "Docked" : "In space"}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">No Playerbots pilots here.</p>`}
+      ${territoryHTML(system)}
     </div>`;
   drawer.hidden = false;
   $("drawer-close").addEventListener("click", () => { state.selected = null; selection.visible = false; drawer.hidden = true; });
+  bindTerritory(system);
+}
+
+// ---------------------------------------------------------------- territory
+
+const territoryUI = { corporations: [], loadedAt: 0, query: "", chosen: "", message: "", error: false };
+
+function warLabel(left, right) {
+  const key = left < right ? `${left}:${right}` : `${right}:${left}`;
+  const war = state.live?.territoryWars?.[key];
+  if (!war) return "";
+  if (war.warID) return `At war (war ${war.warID}, declared by ${esc(corpName(war.declaredByID))})`;
+  const reasons = {
+    waiting: "War will be declared on the next director pass.",
+    "no-bot-run-claimant-with-war-headquarters": "No war yet: neither side is a bot corporation with a structure to declare from.",
+    "no-corporation-war-director": "No war yet: no bot pilot can declare war for the corporation.",
+    "war-treasury-below-reserve": "No war yet: the corporation can't afford the war bill.",
+  };
+  return reasons[war.pending] || `No war yet: ${esc(war.pending)}`;
+}
+
+function territoryHTML(system) {
+  const claimants = claimantsOf(system.id);
+  const contested = claimants.length > 1;
+  const rows = claimants.map(({ corporationID, hq }) => {
+    const held = state.live.claims[corporationID].length;
+    const rivals = contested ? claimants.filter((c) => c.corporationID !== corporationID) : [];
+    const wars = rivals.map((rival) => warLabel(corporationID, rival.corporationID)).filter(Boolean);
+    return `<tr><td>${esc(corpName(corporationID))}<br><span class="muted">${hq ? "Headquarters claim" : "Claim"} · ${held}/5 held</span>
+      ${wars.length ? `<br><span class="muted">${wars[0]}</span>` : ""}</td>
+      <td><button class="btn danger" type="button" data-unclaim="${corporationID}">Unclaim</button></td></tr>`;
+  }).join("");
+  const options = territoryUI.corporations
+    .filter(([id]) => !claimants.some((c) => c.corporationID === id))
+    .map(([id, name, bots]) => `<option value="${id}"${String(id) === territoryUI.chosen ? " selected" : ""}>${esc(name)}${bots ? ` (${bots} bots)` : ""}</option>`).join("");
+  return `
+    <h3 class="map-section">Territory${contested ? ` <span class="map-contested">Contested</span>` : ""}</h3>
+    ${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="muted">No corporation claims this system.</p>`}
+    <div class="map-claim">
+      <input class="field" id="corp-search" type="search" placeholder="Find a corporation by name or ID" value="${esc(territoryUI.query)}" aria-label="Find a corporation">
+      <select class="field" id="corp-pick" aria-label="Corporation">${options || "<option value=\"\">No corporations found</option>"}</select>
+      <button class="btn primary" type="button" id="claim-btn"${options ? "" : " disabled"}>Claim system</button>
+    </div>
+    <p class="muted map-rule">Up to 5 claims per corporation. The first must be its headquarters system, each next one a stargate jump from a system it holds.</p>
+    ${territoryUI.message ? `<p class="${territoryUI.error ? "map-error" : "muted"}" role="status">${esc(territoryUI.message)}</p>` : ""}`;
+}
+
+async function loadCorporations(force) {
+  if (!force && Date.now() - territoryUI.loadedAt < 60000) return;
+  try {
+    const data = await getJSON(`/api/map/corporations?q=${encodeURIComponent(territoryUI.query)}`);
+    territoryUI.corporations = data.corporations || [];
+    territoryUI.loadedAt = Date.now();
+    if (state.selected) renderDrawer();
+  } catch (_) { /* keep the last list */ }
+}
+
+async function postClaim(action, corporationID, systemID) {
+  territoryUI.message = action === "claim" ? "Claiming…" : "Removing claim…";
+  territoryUI.error = false;
+  renderDrawer();
+  try {
+    const response = await fetch(`/api/map/${action}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ corporationID, systemID }),
+    });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.success) throw new Error(result.message || `HTTP ${response.status}`);
+    territoryUI.message = action === "claim"
+      ? `${corpName(corporationID) || "The corporation"} now holds ${result.systems.length}/5.`
+      : result.removed?.length > 1 ? `Removed ${result.removed.length} claims no longer linked to headquarters.` : "Claim removed.";
+    state.live = await getJSON("/api/map/live");
+    recolor();
+  } catch (error) {
+    territoryUI.message = error.message;
+    territoryUI.error = true;
+  }
+  renderDrawer();
+}
+
+function bindTerritory(system) {
+  loadCorporations(false);
+  const search = $("corp-search");
+  let timer = 0;
+  search.addEventListener("input", () => {
+    clearTimeout(timer);
+    timer = setTimeout(() => { territoryUI.query = search.value.trim(); loadCorporations(true); }, 350);
+  });
+  $("corp-pick").addEventListener("change", (event) => { territoryUI.chosen = event.target.value; });
+  $("claim-btn").addEventListener("click", () => {
+    const corporationID = Number($("corp-pick").value);
+    if (corporationID) postClaim("claim", corporationID, system.id);
+  });
+  for (const button of document.querySelectorAll("[data-unclaim]")) {
+    button.addEventListener("click", () => postClaim("unclaim", Number(button.dataset.unclaim), system.id));
+  }
 }
 
 // ---------------------------------------------------------------- controls
@@ -282,7 +400,8 @@ async function refreshLive() {
       state.live = await getJSON("/api/map/live");
       setStatus(true, `Updated ${new Date().toLocaleTimeString()}`);
       if (state.mode !== "security") recolor();
-      if (state.selected) renderDrawer();
+      // Don't redraw the drawer under the operator while they use its controls.
+      if (state.selected && !$("drawer").contains(document.activeElement)) renderDrawer();
     } catch (error) {
       setStatus(false, state.live ? "Showing the last data" : error.message);
     }
