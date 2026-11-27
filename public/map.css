@@ -78,3 +78,6 @@ body:not(.intel-closed) .map-legend { left: 392px; }
 .legend-row { align-items: center; background: none; border: 0; border-radius: var(--radius-sm); color: inherit; cursor: pointer; display: flex; font: inherit; gap: 7px; margin: 1px 0; padding: 2px 4px; text-align: left; width: 100%; }
 .legend-row:hover { background: var(--hover); }
 .legend-row i { border-radius: 50%; display: inline-block; height: 9px; width: 9px; }
+.map-labels { z-index: 1; }
+.intel, .intel-open, .map-legend { z-index: 3; }
+.map-drawer { z-index: 4; }

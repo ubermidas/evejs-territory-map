@@ -243,11 +243,25 @@ function placeLabels() {
   const width = canvas.clientWidth;
   const height = canvas.clientHeight;
   const nodes = layer.children;
-  for (let index = 0; index < nodes.length; index += 1) {
+  // Biggest territories first; a tag that would overlap one already placed waits
+  // until zooming in separates them.
+  const placed = [];
+  const order = labelGroups.map((group, index) => index).sort((a, b) => labelGroups[b].systems.length - labelGroups[a].systems.length);
+  for (const index of order) {
+    const node = nodes[index];
+    if (!node) continue;
     projected.copy(labelGroups[index].center).project(camera);
-    const visible = projected.z < 1 && Math.abs(projected.x) < 1.1 && Math.abs(projected.y) < 1.1;
-    nodes[index].style.display = visible ? "" : "none";
-    if (visible) nodes[index].style.transform = `translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px) translate(-50%, -140%)`;
+    let visible = projected.z < 1 && Math.abs(projected.x) < 1.05 && Math.abs(projected.y) < 1.05;
+    const x = ((projected.x + 1) / 2) * width;
+    const y = ((1 - projected.y) / 2) * height;
+    if (visible) {
+      const w = node._w || (node._w = node.offsetWidth || 120);
+      const box = [x - w / 2, y - 30, x + w / 2, y - 8];
+      visible = !placed.some((other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1]);
+      if (visible) placed.push(box);
+    }
+    node.style.visibility = visible ? "visible" : "hidden";
+    if (visible) node.style.transform = `translate(${x}px, ${y}px) translate(-50%, -140%)`;
   }
 }
 
