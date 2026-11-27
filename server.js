@@ -44,9 +44,18 @@ async function upstream(pathname, options = {}) {
   return options.passStatus ? { status: response.status, body } : body;
 }
 
+let staticMapAt = 0;
 async function readStatic() {
-  // The starmap never changes while EveJS runs; keep the first good answer.
-  if (!staticMap) staticMap = await upstream("/v1/map/static");
+  // The starmap rarely changes; refresh it hourly so an updated add-on (new
+  // fields such as star classes) shows up without restarting the map.
+  if (!staticMap || Date.now() - staticMapAt > 3_600_000) {
+    try {
+      staticMap = await upstream("/v1/map/static");
+      staticMapAt = Date.now();
+    } catch (error) {
+      if (!staticMap) throw error;
+    }
+  }
   return staticMap;
 }
 
