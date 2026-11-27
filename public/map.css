@@ -69,3 +69,4 @@ body:not(.intel-closed) .map-legend { left: 392px; }
 .map-order { align-items: center; display: grid; gap: 6px; grid-template-columns: auto 64px 1fr 1fr; margin-top: 8px; }
 .map-order .field { min-height: 34px; width: 100%; }
 @media (max-width: 760px) { .intel { bottom: auto; max-height: 45vh; right: 16px; width: auto; } body:not(.intel-closed) .map-legend { display: none; } .map-routes { display: none; } }
+.intel-open[hidden] { display: none; }
