@@ -100,7 +100,8 @@ function colorFor(system) {
   if (state.mode === "territory") {
     if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
     const claim = claimantsOf(system.id)[0];
-    return claim ? ownerColor(`c${claim.corporationID}`) : dim.multiplyScalar(0.45);
+    if (claim) return ownerColor(`c${claim.corporationID}`);
+    return dim.multiplyScalar(system.sec > 0 ? 0.25 : 0.55); // claimable null-sec stands out a little
   }
   if (state.mode === "sovereignty") {
     const owner = ownerOf(system.id);
@@ -139,8 +140,9 @@ function renderLegend() {
   } else if (state.mode === "territory") {
     const claims = Object.entries(state.live?.claims || {}).sort((a, b) => corpName(a[0]).localeCompare(corpName(b[0])));
     if (Object.keys(state.live?.contested || {}).length) rows.push([css("--bad"), `Contested (${Object.keys(state.live.contested).length})`]);
-    if (!claims.length) rows.push([css("--faint"), "No claims yet. Select a system to claim it."]);
+    if (!claims.length) rows.push([css("--faint"), "No claims yet"]);
     for (const [id, systems] of claims.slice(0, 14)) rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)} (${systems.length}/5)`]);
+    rows.push([css("--faint"), "Unclaimed null-sec (brighter) and empire space"]);
   } else {
     rows.push([css("--accent"), "1 pilot"], [css("--warn"), "100+ pilots"], [css("--faint"), "No pilots"]);
   }
@@ -281,6 +283,7 @@ function warLabel(left, right) {
   const reasons = {
     waiting: "War will be declared on the next director pass.",
     "no-bot-run-claimant-with-war-headquarters": "No war yet: neither side is a bot corporation with a structure to declare from.",
+    "same-alliance": "No war: both corporations are in the same alliance.",
     "no-corporation-war-director": "No war yet: no bot pilot can declare war for the corporation.",
     "war-treasury-below-reserve": "No war yet: the corporation can't afford the war bill.",
   };
@@ -302,13 +305,13 @@ function territoryHTML(system) {
   return `
     <h3 class="map-section">Territory${contested ? ` <span class="map-contested">Contested</span>` : ""}</h3>
     ${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="muted">No corporation claims this system.</p>`}
-    <div class="map-claim">
+    ${system.sec > 0 || system.id >= 31000000 ? `<p class="muted map-rule">Only null-sec systems can be claimed.</p>` : `<div class="map-claim">
       <input class="field" id="corp-search" type="search" placeholder="Find a corporation by name or ID" value="${esc(territoryUI.query)}" aria-label="Find a corporation">
       <select class="field" id="corp-pick" aria-label="Corporation">${options || "<option value=\"\">No corporations found</option>"}</select>
       <button class="btn primary" type="button" id="claim-btn"${options ? "" : " disabled"}>Claim system</button>
     </div>
     <p class="muted map-rule" id="corp-hint"></p>
-    <p class="muted map-rule">Up to 5 claims per corporation. The first must be its headquarters system, each next one a stargate jump from a system it holds.</p>
+    <p class="muted map-rule">A corporation claims territory around an Upwell station it has anchored in null-sec: up to 5 systems, each a stargate jump from one it holds. Bot corporations claim on their own.</p>`}
     ${territoryUI.message ? `<p class="${territoryUI.error ? "map-error" : "muted"}" role="status">${esc(territoryUI.message)}</p>` : ""}`;
 }
 
@@ -337,8 +340,8 @@ function renderHint() {
     hint.innerHTML = `Holds ${held.length}/5: ${held.map(link).join(", ")}.`;
   } else {
     const hq = entry[3] || [];
-    hint.innerHTML = hq.length ? `No claims yet. The first goes in its headquarters: ${hq.map(link).join(", ")}.`
-      : "No claims yet, and it has no headquarters station or structure to claim from.";
+    hint.innerHTML = hq.length ? `No claims yet. The first goes where it has an Upwell station in null-sec: ${hq.map(link).join(", ")}.`
+      : "No claims yet. It needs an anchored Upwell station in null-sec first.";
   }
   for (const anchor of hint.querySelectorAll("[data-fly]")) {
     anchor.addEventListener("click", (event) => {
@@ -378,7 +381,7 @@ async function postClaim(action, corporationID, systemID) {
     if (!response.ok || !result.success) throw new Error(result.message || `HTTP ${response.status}`);
     territoryUI.message = action === "claim"
       ? `${corpName(corporationID) || "The corporation"} now holds ${result.systems.length}/5.`
-      : result.removed?.length > 1 ? `Removed ${result.removed.length} claims no longer linked to headquarters.` : "Claim removed.";
+      : result.removed?.length > 1 ? `Removed ${result.removed.length} claims no longer linked to the station system.` : "Claim removed.";
     state.live = await getJSON("/api/map/live");
     recolor();
   } catch (error) {
@@ -389,8 +392,12 @@ async function postClaim(action, corporationID, systemID) {
 }
 
 function bindTerritory(system) {
-  loadCorporations(false);
+  for (const button of document.querySelectorAll("[data-unclaim]")) {
+    button.addEventListener("click", () => postClaim("unclaim", Number(button.dataset.unclaim), system.id));
+  }
   const search = $("corp-search");
+  if (!search) return; // not null-sec: nothing to claim here
+  loadCorporations(false);
   let timer = 0;
   search.addEventListener("input", () => {
     clearTimeout(timer);
@@ -402,9 +409,6 @@ function bindTerritory(system) {
     const corporationID = Number($("corp-pick").value);
     if (corporationID) postClaim("claim", corporationID, system.id);
   });
-  for (const button of document.querySelectorAll("[data-unclaim]")) {
-    button.addEventListener("click", () => postClaim("unclaim", Number(button.dataset.unclaim), system.id));
-  }
 }
 
 // ---------------------------------------------------------------- controls
