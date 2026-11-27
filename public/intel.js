@@ -418,3 +418,8 @@ export function initIntel(context) {
 }
 
 export const intelState = ui;
+
+// Redraw overlays after the map changes between 2D and 3D.
+export function redrawIntelOverlays() {
+  if (ctx) drawRoutes();
+}

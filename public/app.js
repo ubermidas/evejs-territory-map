@@ -2,7 +2,7 @@
 // the Playerbots pilots in each system and live sovereignty.
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
-import { initIntel, intelColor, intelLegendRows, intelTooltip, intelDrawerHTML, bindIntelDrawer } from "./intel.js";
+import { initIntel, redrawIntelOverlays, intelColor, intelLegendRows, intelTooltip, intelDrawerHTML, bindIntelDrawer } from "./intel.js";
 
 const SCALE = 1e-15;            // EVE metres to scene units (New Eden is about 200 units across)
 const KSPACE_MAX_ID = 31000000; // wormhole and abyssal systems are not on the starmap
@@ -30,22 +30,63 @@ controls.enableDamping = true;
 controls.dampingFactor = 0.08;
 controls.zoomSpeed = 1.2;
 
-function dotTexture() {
-  const size = 64;
-  const c = document.createElement("canvas");
-  c.width = c.height = size;
-  const g = c.getContext("2d");
-  const gradient = g.createRadialGradient(size / 2, size / 2, 0, size / 2, size / 2, size / 2);
-  gradient.addColorStop(0, "rgba(255,255,255,1)");
-  gradient.addColorStop(0.35, "rgba(255,255,255,.9)");
-  gradient.addColorStop(1, "rgba(255,255,255,0)");
-  g.fillStyle = gradient;
-  g.fillRect(0, 0, size, size);
-  return new THREE.CanvasTexture(c);
+// Systems are drawn as crisp icons a fixed number of pixels wide: a solid
+// disc with a dark outline. Territory markers add a ring (held: filled disc
+// with a light rim; claimed: hollow ring; contested: thick red ring).
+const ICON = { STAR: 0, HELD: 1, CLAIMED: 2, CONTESTED: 3 };
+const iconUniforms = { uZoom: { value: 1 }, uPixelRatio: { value: renderer.getPixelRatio() } };
+function iconMaterial() {
+  return new THREE.ShaderMaterial({
+    transparent: true, depthWrite: false, uniforms: iconUniforms,
+    vertexShader: `
+      attribute vec3 iconColor; attribute float iconSize; attribute float iconShape;
+      uniform float uZoom; uniform float uPixelRatio;
+      varying vec3 vColor; varying float vShape; varying float vPx;
+      void main() {
+        vColor = iconColor; vShape = iconShape;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+        vPx = iconSize * uZoom * uPixelRatio;
+        gl_PointSize = vPx;
+      }`,
+    fragmentShader: `
+      varying vec3 vColor; varying float vShape; varying float vPx;
+      void main() {
+        float r = length(gl_PointCoord * 2.0 - 1.0);
+        float aa = 2.0 / max(vPx, 1.0);
+        float edge = 1.0 - smoothstep(1.0 - aa, 1.0, r);
+        if (edge <= 0.0) discard;
+        vec3 color = vColor; float alpha = edge;
+        if (vShape < 0.5) {            // star: disc with a dark outline
+          float core = 1.0 - smoothstep(0.62 - aa, 0.62, r);
+          color = mix(vColor * 0.18, vColor, core);
+        } else if (vShape < 1.5) {     // held: filled disc, light rim
+          float rim = smoothstep(0.7 - aa, 0.7, r);
+          color = mix(vColor, mix(vColor, vec3(1.0), 0.75), rim);
+        } else {                       // claimed / contested: ring only
+          float inner = vShape < 2.5 ? 0.62 : 0.45;
+          float ring = smoothstep(inner - aa, inner, r);
+          alpha *= ring;
+          if (alpha <= 0.01) discard;
+        }
+        gl_FragColor = vec4(color, alpha);
+      }`,
+  });
+}
+
+function iconGeometry(positions, count) {
+  const geometry = new THREE.BufferGeometry();
+  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry.setAttribute("iconColor", new THREE.BufferAttribute(new Float32Array(count * 3), 3));
+  geometry.setAttribute("iconSize", new THREE.BufferAttribute(new Float32Array(count).fill(6), 1));
+  geometry.setAttribute("iconShape", new THREE.BufferAttribute(new Float32Array(count), 1));
+  return geometry;
 }
 
 let points = null;
+let gateLines = null;
+let territoryLinks = null;
 let selection = null;
+let homeDistance = 300;
 const raycaster = new THREE.Raycaster();
 const pointer = new THREE.Vector2();
 
@@ -58,6 +99,9 @@ function resize() {
 
 function frame() {
   controls.update();
+  // Icons grow a little as you zoom in, within limits, and stay sharp.
+  const distance = camera.position.distanceTo(controls.target);
+  iconUniforms.uZoom.value = Math.min(2.4, Math.max(0.75, Math.sqrt(homeDistance / Math.max(1, distance))));
   renderer.render(scene, camera);
   placeLabels();
   requestAnimationFrame(frame);
@@ -70,6 +114,11 @@ function securityColor(sec) {
   if (sec > 0) return new THREE.Color(css("--sec-low"));
   return new THREE.Color(css("--sec-null"));
 }
+
+// Main-sequence star classes from the system's sun type (O hottest to M coolest).
+const STAR_CLASSES = [["O", "#7d97ff", 1.35], ["B", "#9db7ff", 1.25], ["A", "#dbe5ff", 1.15], ["F", "#fff7df", 1.05],
+  ["G", "#ffd966", 1], ["K", "#ffa040", 0.92], ["M", "#ff5f3c", 0.85]];
+const starClass = (system) => STAR_CLASSES.find(([letter]) => letter === system.star) || null;
 
 // Distinct colours: owners get evenly spread hues (golden angle) in the order
 // first seen, so neighbours on the map rarely look alike.
@@ -119,6 +168,10 @@ const corpName = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${
 function colorFor(system) {
   const dim = new THREE.Color(css("--faint"));
   if (state.mode === "security") return securityColor(system.sec);
+  if (state.mode === "stars") {
+    const star = starClass(system);
+    return star ? new THREE.Color(star[1]) : dim.multiplyScalar(0.6);
+  }
   if (state.mode === "mining" || state.mode === "kills" || state.mode === "activity") return intelColor(system, dim);
   if (state.mode === "territory") {
     if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
@@ -126,25 +179,35 @@ function colorFor(system) {
     if (holder) return ownerColor(`c${holder}`);
     const claim = claimantsOf(system.id)[0];
     if (claim) return ownerColor(`c${claim.corporationID}`).multiplyScalar(0.6); // claimed, not yet captured
-    return dim.multiplyScalar(system.sec > 0 ? 0.25 : 0.55); // claimable null-sec stands out a little
+    return dim.multiplyScalar(system.sec > 0 ? 0.5 : 0.95); // claimable null-sec stands out a little
   }
   if (state.mode === "sovereignty") {
     const owner = ownerOf(system.id);
-    return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.3);
+    return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.6);
   }
   const count = state.live?.bots?.[system.id]?.length || 0;
-  if (!count) return dim.multiplyScalar(0.5);
+  if (!count) return dim.multiplyScalar(0.7);
   return new THREE.Color(css("--accent")).lerp(new THREE.Color(css("--warn")), Math.min(1, Math.log10(count) / 2));
+}
+
+function iconSizeFor(system) {
+  if (state.mode === "stars") return 6 * (starClass(system)?.[2] || 0.8);
+  return 5.5;
 }
 
 function recolor() {
   if (!points) return;
-  const colors = points.geometry.getAttribute("color");
+  const colors = points.geometry.getAttribute("iconColor");
+  const sizes = points.geometry.getAttribute("iconSize");
   state.systems.forEach((system, index) => {
     const c = colorFor(system);
     colors.setXYZ(index, c.r, c.g, c.b);
+    sizes.setX(index, iconSizeFor(system));
   });
   colors.needsUpdate = true;
+  sizes.needsUpdate = true;
+  // Gate lines step back when territory lines are on top of them.
+  if (gateLines) gateLines.material.opacity = state.mode === "territory" || state.mode === "sovereignty" ? 0.12 : 0.22;
   drawBubbles();
   renderLegend();
 }
@@ -278,6 +341,7 @@ function flyToOwner(key) {
 function drawBubbles() {
   if (bubbles) { scene.remove(bubbles); bubbles.geometry.dispose(); bubbles = null; }
   if (markers) { scene.remove(markers); markers.geometry.dispose(); markers.material.dispose(); markers = null; }
+  if (territoryLinks) { scene.remove(territoryLinks); territoryLinks.geometry.dispose(); territoryLinks.material.dispose(); territoryLinks = null; }
   const showTerritory = state.mode === "territory" || state.mode === "sovereignty";
   if (!showTerritory) { labelGroups = []; $("labels").innerHTML = ""; return; }
   assignOwnerColors();
@@ -303,23 +367,45 @@ function drawBubbles() {
   bubbles.renderOrder = 2;
   bubbles.frustumCulled = false;
   scene.add(bubbles);
-  // Bright, larger dots on territory systems so they stand out at any zoom.
+  // Territory icons: filled for held, a ring for claimed, red ring if contested.
   const positions = new Float32Array(entries.length * 3);
-  const colors = new Float32Array(entries.length * 3);
+  const geometry2 = iconGeometry(positions, entries.length);
+  const keyOf = new Map();
   entries.forEach(([system, entry], index) => {
     system.position.toArray(positions, index * 3);
     const key = state.mode === "sovereignty" ? ownerOf(system.id)?.id || `c${entry.corporationID}` : `c${entry.corporationID}`;
-    const color = entry.contested && state.mode === "territory" ? bad.clone() : ownerColor(key);
-    color.toArray(colors, index * 3);
+    keyOf.set(system.id, { key, held: entry.held });
+    const contested = entry.contested && state.mode === "territory";
+    const color = contested ? bad.clone() : ownerColor(key);
+    geometry2.getAttribute("iconColor").setXYZ(index, color.r, color.g, color.b);
+    geometry2.getAttribute("iconSize").setX(index, entry.held ? 10 : 12);
+    geometry2.getAttribute("iconShape").setX(index, contested ? ICON.CONTESTED : entry.held ? ICON.HELD : ICON.CLAIMED);
   });
-  const geometry2 = new THREE.BufferGeometry();
-  geometry2.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry2.setAttribute("color", new THREE.BufferAttribute(colors, 3));
-  markers = new THREE.Points(geometry2, new THREE.PointsMaterial({
-    size: 7, sizeAttenuation: true, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
-  }));
-  markers.renderOrder = 3;
+  markers = new THREE.Points(geometry2, iconMaterial());
+  markers.renderOrder = 4;
   scene.add(markers);
+  // Lines along the stargates that join one owner's systems, so a territory
+  // reads as one connected area (dimmer where a claim isn't captured yet).
+  const linkPositions = [];
+  const linkColors = [];
+  for (const [from, to] of state.links) {
+    const a = keyOf.get(from);
+    const b = keyOf.get(to);
+    if (!a || !b || a.key !== b.key) continue;
+    const color = ownerColor(a.key).multiplyScalar(a.held && b.held ? 1 : 0.6);
+    for (const id of [from, to]) {
+      state.byID.get(id).position.toArray(linkPositions, linkPositions.length);
+      linkColors.push(color.r, color.g, color.b);
+    }
+  }
+  if (linkPositions.length) {
+    const geometry3 = new THREE.BufferGeometry();
+    geometry3.setAttribute("position", new THREE.BufferAttribute(new Float32Array(linkPositions), 3));
+    geometry3.setAttribute("color", new THREE.BufferAttribute(new Float32Array(linkColors), 3));
+    territoryLinks = new THREE.LineSegments(geometry3, new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95, depthWrite: false }));
+    territoryLinks.renderOrder = 3;
+    scene.add(territoryLinks);
+  }
 }
 
 function renderLegend() {
@@ -327,6 +413,9 @@ function renderLegend() {
   if (state.mode === "security") {
     rows.push([css("--accent"), "1.0 high security"], [css("--sec-high"), "0.5 high security"],
       [css("--sec-low"), "0.1–0.4 low security"], [css("--sec-null"), "0.0 and below, null security"]);
+  } else if (state.mode === "stars") {
+    if (!state.systems.some((system) => system.star)) rows.push([css("--faint"), "Star types need the latest playerbots add-on"]);
+    else for (const [letter, color] of STAR_CLASSES) rows.push([color, `Class ${letter}${letter === "O" ? " (hottest)" : letter === "M" ? " (coolest)" : ""}`]);
   } else if (state.mode === "sovereignty") {
     const counts = new Map();
     for (const system of state.systems) {
@@ -350,7 +439,7 @@ function renderLegend() {
       const open = (state.live?.claims?.[id] || []).length;
       rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)}: ${heldCount.get(id) || 0} held, ${open}/5 claims`, `c${id}`]);
     }
-    rows.push([css("--faint"), "Bright: held by sovereignty · dim: claimed · bubbles mark territory"]);
+    rows.push([css("--faint"), "Filled icon: held by sovereignty · ring: claimed · lines join one owner's systems"]);
   } else {
     rows.push([css("--accent"), "1 pilot"], [css("--warn"), "100+ pilots"], [css("--faint"), "No pilots"]);
   }
@@ -363,59 +452,124 @@ function renderLegend() {
 
 function build(data) {
   const names = data.names || {};
-  for (const [id, name, x, y, z, sec, regionID, constellationID] of data.systems) {
+  for (const [id, name, x, y, z, sec, regionID, constellationID, star] of data.systems) {
     if (id >= KSPACE_MAX_ID) continue;
-    const system = { id, name, sec, regionID, constellationID, region: names[regionID] || "", index: state.systems.length,
-      position: new THREE.Vector3(x * SCALE, y * SCALE, -z * SCALE) };
+    const base = new THREE.Vector3(x * SCALE, y * SCALE, -z * SCALE);
+    const system = { id, name, sec, regionID, constellationID, star: star || "", region: names[regionID] || "", index: state.systems.length,
+      base, position: base.clone() };
     state.systems.push(system);
     state.byID.set(id, system);
     state.byName.set(name.toLowerCase(), system);
   }
   const positions = new Float32Array(state.systems.length * 3);
-  state.systems.forEach((system, index) => system.position.toArray(positions, index * 3));
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute("position", new THREE.BufferAttribute(positions, 3));
-  geometry.setAttribute("color", new THREE.BufferAttribute(new Float32Array(positions.length), 3));
-  points = new THREE.Points(geometry, new THREE.PointsMaterial({
-    size: 2.6, sizeAttenuation: true, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
-  }));
+  const geometry = iconGeometry(positions, state.systems.length);
+  points = new THREE.Points(geometry, iconMaterial());
+  points.renderOrder = 1;
   scene.add(points);
 
-  const segments = [];
+  state.links = [];
   for (const [from, to] of data.links) {
-    const a = state.byID.get(from);
-    const b = state.byID.get(to);
     for (const [x, y] of [[from, to], [to, from]]) {
       if (!adjacency.has(x)) adjacency.set(x, new Set());
       adjacency.get(x).add(y);
     }
-    if (a && b) segments.push(a.position.x, a.position.y, a.position.z, b.position.x, b.position.y, b.position.z);
+    if (state.byID.has(from) && state.byID.has(to)) state.links.push([from, to]);
   }
   const lines = new THREE.BufferGeometry();
-  lines.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segments), 3));
-  scene.add(new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: css("--line-strong"), transparent: true, opacity: 0.22 })));
+  lines.setAttribute("position", new THREE.BufferAttribute(new Float32Array(state.links.length * 6), 3));
+  gateLines = new THREE.LineSegments(lines, new THREE.LineBasicMaterial({ color: css("--line-strong"), transparent: true, opacity: 0.22 }));
+  scene.add(gateLines);
+  applyLayout();
 
-  selection = new THREE.Sprite(new THREE.SpriteMaterial({ map: dotTexture(), color: css("--text"), transparent: true, depthWrite: false }));
-  selection.scale.setScalar(4);
+  selection = new THREE.Points(iconGeometry(new Float32Array(3), 1), iconMaterial());
+  const ring = new THREE.Color(css("--text"));
+  selection.geometry.getAttribute("iconColor").setXYZ(0, ring.r, ring.g, ring.b);
+  selection.geometry.getAttribute("iconSize").setX(0, 20);
+  selection.geometry.getAttribute("iconShape").setX(0, ICON.CONTESTED);
+  selection.renderOrder = 5;
+  selection.frustumCulled = false;
   selection.visible = false;
   scene.add(selection);
   // Frame all of New Eden, seen from above at an angle like the in-game map.
   geometry.computeBoundingSphere();
   const { center, radius } = geometry.boundingSphere;
-  controls.target.copy(center);
+  state.home = { center: center.clone(), radius };
   camera.far = radius * 12;
-  camera.position.set(center.x, center.y + radius * 1.1, center.z + radius * 1.3);
   camera.updateProjectionMatrix();
   controls.maxDistance = radius * 5;
+  homeDistance = radius * 1.7;
+  setView(state.flat, true);
   recolor();
 }
+
+// ---------------------------------------------------------------- 2D / 3D
+
+// 2D flattens New Eden onto its galactic plane and looks straight down;
+// dragging pans instead of rotating.
+function applyLayout() {
+  state.systems.forEach((system) => {
+    system.position.copy(system.base);
+    if (state.flat) system.position.y = 0;
+  });
+  const positions = points.geometry.getAttribute("position");
+  state.systems.forEach((system, index) => positions.setXYZ(index, system.position.x, system.position.y, system.position.z));
+  positions.needsUpdate = true;
+  points.geometry.computeBoundingSphere();
+  const linePositions = gateLines.geometry.getAttribute("position");
+  state.links.forEach(([from, to], index) => {
+    const a = state.byID.get(from).position;
+    const b = state.byID.get(to).position;
+    linePositions.setXYZ(index * 2, a.x, a.y, a.z);
+    linePositions.setXYZ(index * 2 + 1, b.x, b.y, b.z);
+  });
+  linePositions.needsUpdate = true;
+  gateLines.geometry.computeBoundingSphere();
+  if (selection && state.selected) selection.position.copy(state.selected.position);
+}
+
+function setView(flat, reset = false) {
+  state.flat = Boolean(flat);
+  try { localStorage.setItem("territoryMap.view", state.flat ? "2d" : "3d"); } catch (_) { /* private mode */ }
+  $("view-toggle").textContent = state.flat ? "3D" : "2D";
+  $("view-toggle").setAttribute("aria-label", state.flat ? "Switch to the 3D map" : "Switch to the 2D map");
+  $("view-toggle").title = state.flat ? "Switch to the 3D map" : "Switch to a flat, top-down map";
+  if (!points) return;
+  applyLayout();
+  const target = reset ? state.home.center.clone() : controls.target.clone();
+  if (state.flat) target.y = 0;
+  const distance = reset ? homeDistance : camera.position.distanceTo(controls.target);
+  controls.target.copy(target);
+  if (state.flat) {
+    controls.enableRotate = false;
+    controls.minPolarAngle = controls.maxPolarAngle = 0.0001;
+    controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    camera.position.set(target.x, target.y + distance, target.z + 0.001);
+  } else {
+    controls.enableRotate = true;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI;
+    controls.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    camera.position.set(target.x, target.y + distance * 0.65, target.z + distance * 0.76);
+  }
+  camera.lookAt(target);
+  $("map-hint").textContent = state.flat
+    ? "Drag to pan · scroll to zoom · click a system"
+    : "Drag to rotate · right-drag to pan · scroll to zoom · click a system";
+  drawBubbles();
+  redrawIntelOverlays();
+}
+
+$("view-toggle").addEventListener("click", () => setView(!state.flat));
+try { state.flat = localStorage.getItem("territoryMap.view") === "2d"; } catch (_) { state.flat = false; }
 
 // ---------------------------------------------------------------- picking
 
 function pick(event) {
   const rect = canvas.getBoundingClientRect();
   pointer.set(((event.clientX - rect.left) / rect.width) * 2 - 1, -((event.clientY - rect.top) / rect.height) * 2 + 1);
-  raycaster.params.Points.threshold = Math.max(0.4, camera.position.distanceTo(controls.target) / 220);
+  // About 8 px around an icon, whatever the zoom.
+  const worldPerPixel = 2 * Math.tan((camera.fov * Math.PI) / 360) * camera.position.distanceTo(controls.target) / Math.max(1, canvas.clientHeight);
+  raycaster.params.Points.threshold = Math.max(0.05, worldPerPixel * 8);
   raycaster.setFromCamera(pointer, camera);
   const hit = points && raycaster.intersectObject(points)[0];
   return hit ? state.systems[hit.index] : null;

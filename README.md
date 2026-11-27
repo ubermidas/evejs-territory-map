@@ -61,12 +61,17 @@ in this browser.
 | Mode | Colours |
 | --- | --- |
 | Security | True security, high to null |
+| Stars | The system's star by class, O (hot, blue) to M (cool, red); hotter stars draw larger |
 | Sovereignty | Who holds each system, by alliance; bubbles show held space |
 | Bots | How many Playerbots pilots are in each system |
-| Territory | Held systems bright, claimed systems dim, contested red, with 3D bubbles around each corporation's territory |
+| Territory | Held systems as filled icons, claimed systems as rings, contested in red. Lines along the stargates join each corporation's systems, and bubbles mark its territory |
 | Activity | The main job bots are doing in each system, one colour per job (the legend lists them) |
 | Mining | Where bots are mining, few to many |
 | Kills | Kills in the last 24 hours, few to many |
+
+Systems are drawn as sharp icons that keep their size as you zoom, rather than
+soft dots. Star classes come from the Playerbots add-on's static map; an add-on
+built before star classes were added leaves the Stars view grey.
 
 **Trade routes** draws the cargo runs bots are making right now as lines,
 coloured by job: selling, trade runs, hauling, alliance couriers and
@@ -126,12 +131,13 @@ or Playerbots file.
 
 | | |
 | --- | --- |
-| Drag | Rotate |
+| Drag | Rotate (pan in 2D) |
 | Right-drag | Pan |
 | Scroll | Zoom |
 | Click a system | System details and pilots |
 | Search box | Find a system by name and fly to it |
-| Security / Sovereignty / Bots / Territory / Activity / Mining / Kills | What the system colours show |
+| Security / Stars / Sovereignty / Bots / Territory / Activity / Mining / Kills | What the system colours show |
+| 2D / 3D | Flatten the map to a top-down view, or back to 3D; remembered in this browser |
 | Territory section of the panel | Claim the system for a corporation, or remove a claim |
 | Orders section of the panel | Send your corporation's bots to mine the system, or to gate camp and patrol it |
 | Intel sidebar | Your corporation's report and New Eden at large; Hide/Intel toggles it |

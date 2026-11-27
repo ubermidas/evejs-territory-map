@@ -17,6 +17,7 @@
       <input class="field map-search" id="search" type="search" placeholder="Find a system…" autocomplete="off" spellcheck="false" aria-label="Find a system">
       <div class="map-modes" role="group" aria-label="Colour systems by">
         <button class="btn" type="button" data-mode="security" aria-pressed="true">Security</button>
+        <button class="btn" type="button" data-mode="stars" aria-pressed="false">Stars</button>
         <button class="btn" type="button" data-mode="sovereignty" aria-pressed="false">Sovereignty</button>
         <button class="btn" type="button" data-mode="bots" aria-pressed="false">Bots</button>
         <button class="btn" type="button" data-mode="territory" aria-pressed="false">Territory</button>
@@ -25,13 +26,14 @@
         <button class="btn" type="button" data-mode="kills" aria-pressed="false">Kills</button>
       </div>
       <button class="btn map-routes" type="button" id="routes-toggle" aria-pressed="false">Trade routes</button>
+      <button class="btn map-view" type="button" id="view-toggle" title="Switch to a flat, top-down map">2D</button>
       <div class="server-status" title="Connection to EveJS">
         <span id="live-dot" class="live-dot paused"></span>
         <span class="server-status-text"><strong id="live-state">Connecting…</strong><small id="live-time"></small></span>
       </div>
     </header>
     <main class="map-stage">
-      <canvas id="map" aria-label="3D starmap of New Eden"></canvas>
+      <canvas id="map" aria-label="Starmap of New Eden"></canvas>
       <div class="map-labels" id="labels"></div>
       <div class="map-tooltip" id="tooltip" hidden></div>
       <aside class="intel panel" id="intel" aria-label="Intel">
@@ -44,7 +46,7 @@
       </aside>
       <button class="btn intel-open" type="button" id="intel-open" hidden>Intel</button>
       <div class="map-legend" id="legend"></div>
-      <p class="map-hint muted">Drag to rotate · right-drag to pan · scroll to zoom · click a system</p>
+      <p class="map-hint muted" id="map-hint">Drag to rotate · right-drag to pan · scroll to zoom · click a system</p>
     </main>
     <aside class="map-drawer panel" id="drawer" hidden aria-live="polite"></aside>
   </div>
