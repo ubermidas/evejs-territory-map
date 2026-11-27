@@ -12,7 +12,17 @@ const ACTIVITY_LABELS = { mine: "Mining", sell: "Selling", "trade-run": "Trade r
   "agent-mission": "Missions", "alliance-courier": "Alliance courier", "structure-procurement": "Buying structures",
   "structure-deployment": "Anchoring structures", "structure-core-install": "Installing cores", "structure-service-provision": "Fuelling structures",
   "fleet-follow": "Fleet", "fleet-duty": "Fleet", "fleet-attack": "Fleet attack", "threat-retreat": "Retreating" };
-const ROUTE_COLORS = { sell: "--accent", "trade-run": "--warn", haul: "--violet", "alliance-courier": "--good", "structure-procurement": "--orange" };
+// One colour per kind of work, used for routes, chips, the Activity map mode
+// and legends, so a task looks the same everywhere.
+const TASK_COLORS = {
+  mine: "#4ade80", combat: "#f87171", sell: "#facc15", "trade-run": "#fb923c", haul: "#a78bfa",
+  "alliance-courier": "#f472b6", "structure-procurement": "#e879f9", "pi-collect": "#22d3ee", colony: "#22d3ee",
+  industry: "#60a5fa", sovereignty: "#c084fc", "agent-mission": "#fde68a", upgrade: "#94a3b8", fit: "#94a3b8",
+  relocate: "#64748b", "structure-deployment": "#e879f9", "structure-core-install": "#e879f9",
+  "structure-service-provision": "#e879f9", "fleet-follow": "#fca5a5", "fleet-duty": "#fca5a5", "fleet-attack": "#ef4444",
+};
+const taskColor = (kind) => TASK_COLORS[kind] || "#9ca3af";
+const swatch = (kind) => `<i class="swatch" style="background:${taskColor(kind)}"></i>`;
 
 let ctx = null;
 const ui = { tab: "corp", corporationID: 0, intel: null, myRoutesOnly: false, routes: false, order: { message: "", error: false, count: 5 }, corporations: [] };
@@ -53,7 +63,7 @@ function corpTab() {
   if (!corp) return empty("Loading…");
   const esc = ctx.esc;
   const allianceName = corp.allianceID ? ui.intel.alliances[corp.allianceID] : "";
-  const activity = top(corp.activity, 12).map(([kind, count]) => `<span class="chip">${esc(ACTIVITY_LABELS[kind] || kind)} <b>${count}</b></span>`).join("");
+  const activity = top(corp.activity, 14).map(([kind, count]) => `<span class="chip">${swatch(kind)}${esc(ACTIVITY_LABELS[kind] || kind)} <b>${count}</b></span>`).join("");
   const owned = corp.owned || [];
   const claims = `${owned.length ? `<p><b>Held by sovereignty (${owned.length})</b></p><ul class="intel-list">${owned.map((id) => `<li>${flyLink(id)}</li>`).join("")}</ul>` : ""}
     ${corp.claims.length
@@ -131,9 +141,9 @@ function tradeTab() {
   return `
     <label class="intel-check"><input type="checkbox" id="routes-mine"${ui.myRoutesOnly ? " checked" : ""}> Only my corporation's routes</label>
     <label class="intel-check"><input type="checkbox" id="routes-map"${ui.routes ? " checked" : ""}> Draw routes on the map</label>
-    <p class="muted">Bot cargo runs happening now: selling, hauling, trade runs and deliveries.</p>
+    <p class="muted">Bot cargo runs happening now. Line colours: ${Object.entries(kinds).map(([kind, label]) => `${swatch(kind)}${ctx.esc(label)}`).join(" · ")}.</p>
     ${routes.length ? `<table><tbody>${routes.slice(0, 50).map(([a, b, count, kind, corpID]) => `
-      <tr><td>${flyLink(a)} → ${flyLink(b)}<br><span class="muted"><i class="swatch" style="background:${ctx.css(ROUTE_COLORS[kind] || "--muted")}"></i>${ctx.esc(kinds[kind] || kind)} · ${ctx.esc(corpLabel(corpID))}</span></td><td>${count}</td></tr>`).join("")}</tbody></table>`
+      <tr><td>${flyLink(a)} → ${flyLink(b)}<br><span class="muted">${swatch(kind)}${ctx.esc(kinds[kind] || kind)} · ${ctx.esc(corpLabel(corpID))}</span></td><td>${count}</td></tr>`).join("")}</tbody></table>`
       : empty("No cargo runs right now.")}`;
 }
 
@@ -218,7 +228,7 @@ function drawRoutes() {
     const from = sys(a);
     const to = sys(b);
     if (!from || !to) continue;
-    const color = new THREE.Color(ctx.css(ROUTE_COLORS[kind] || "--muted")).multiplyScalar(0.55 + Math.min(0.45, count / 20));
+    const color = new THREE.Color(taskColor(kind)).multiplyScalar(0.55 + Math.min(0.45, count / 20));
     positions.push(from.position.x, from.position.y, from.position.z, to.position.x, to.position.y, to.position.z);
     colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
   }
@@ -231,6 +241,11 @@ function drawRoutes() {
 
 export function intelColor(system, dim) {
   const { THREE, css } = ctx;
+  if (ctx.state.mode === "activity") {
+    const entry = ui.intel?.activityBySystem?.[system.id];
+    if (!entry) return dim.multiplyScalar(0.35);
+    return new THREE.Color(taskColor(entry[0])).multiplyScalar(0.55 + Math.min(0.45, Math.log10(entry[1] + 1) / 2));
+  }
   if (ctx.state.mode === "mining") {
     const count = ui.intel?.mining?.[system.id] || 0;
     if (!count) return dim.multiplyScalar(0.4);
@@ -243,6 +258,12 @@ export function intelColor(system, dim) {
 
 export function intelLegendRows(mode) {
   const { css } = ctx;
+  if (mode === "activity") {
+    const counts = new Map();
+    for (const [kind, n] of Object.values(ui.intel?.activityBySystem || {})) counts.set(kind, (counts.get(kind) || 0) + n);
+    const rows = [...counts].sort((a, b) => b[1] - a[1]).slice(0, 10).map(([kind, n]) => [taskColor(kind), `${ACTIVITY_LABELS[kind] || kind} (${n})`]);
+    return [...rows, [css("--faint"), "Colour = the main job in each system"]];
+  }
   if (mode === "mining") return [[css("--good"), "A few miners"], [css("--warn"), "30+ miners"], [css("--faint"), "No mining"]];
   return [[css("--warn"), "A kill in the last 24 hours"], [css("--bad"), "30+ kills"], [css("--faint"), "No kills"]];
 }
@@ -251,6 +272,8 @@ export function intelTooltip(system) {
   const parts = [];
   const mining = ui.intel?.mining?.[system.id];
   const kills = ui.intel?.kills?.[system.id];
+  const main = ui.intel?.activityBySystem?.[system.id];
+  if (main) parts.push(`${ACTIVITY_LABELS[main[0]] || main[0]}`);
   if (mining) parts.push(`${mining} mining`);
   if (kills) parts.push(`${kills[0]} kills today`);
   return parts.length ? ` · ${parts.join(" · ")}` : "";
@@ -273,14 +296,15 @@ export function intelDrawerHTML(system) {
         <label class="muted" for="order-count">Pilots</label>
         <input class="field" id="order-count" type="number" min="1" max="20" value="${ui.order.count}">
         <button class="btn" type="button" data-order="mine">Mine here</button>
-        <button class="btn" type="button" data-order="defend">Defend here</button>
+        <button class="btn" type="button" data-order="defend">Gate camp + patrol</button>
       </div>
-      <p class="muted map-rule">Sends your corporation's bots, idle ones first; busy ones finish their current step and then come. Mining needs asteroid belts and a station (NPC, or one of your Upwell stations) in the system.</p>
+      <p class="muted map-rule"><b>Mine here</b>: miners work the system's belts and sell or haul home. <b>Gate camp + patrol</b>: half the pilots camp the system's stargates, half patrol its belts and anomalies, engaging legal targets. Idle pilots go first; busy ones drop their current job and follow within two minutes. Both need a station in the system (NPC, or one of your Upwell stations); mining also needs belts.</p>
       ${ui.order.message && ui.order.systemID === system.id ? `<p class="${ui.order.error ? "map-error" : "muted"}" role="status">${esc(ui.order.message)}</p>` : ""}`
     : "";
   return `
     <h3 class="map-section">Intel</h3>
     <dl>
+      ${ui.intel.activityBySystem?.[system.id] ? `<dt>Main job</dt><dd>${swatch(ui.intel.activityBySystem[system.id][0])}${esc(ACTIVITY_LABELS[ui.intel.activityBySystem[system.id][0]] || ui.intel.activityBySystem[system.id][0])}</dd>` : ""}
       <dt>Mining</dt><dd>${mining ? `${mining} pilot${mining === 1 ? "" : "s"}` : "None"}</dd>
       <dt>Combat</dt><dd>${combat ? `${combat} pilot${combat === 1 ? "" : "s"}` : "None"}</dd>
       <dt>Kills</dt><dd>${kills[0] ? `${kills[0]} today${kills[1] ? `, ${kills[1]} this hour` : ""}` : "None today"}</dd>
@@ -300,7 +324,7 @@ export function bindIntelDrawer(system) {
 }
 
 async function sendOrder(action, system) {
-  ui.order = { ...ui.order, systemID: system.id, message: action === "mine" ? "Sending miners…" : "Sending pilots…", error: false };
+  ui.order = { ...ui.order, systemID: system.id, message: action === "mine" ? "Sending miners…" : "Sending gate campers and patrols…", error: false };
   ctx.renderDrawer();
   try {
     const response = await fetch("/api/map/command", {
@@ -331,7 +355,7 @@ async function refresh(soon) {
       }
       render();
       if (ui.routes) drawRoutes();
-      if (["mining", "kills"].includes(ctx.state.mode)) ctx.recolor();
+      if (["mining", "kills", "activity"].includes(ctx.state.mode)) ctx.recolor();
       if (ctx.state.selected && !ctx.$("drawer").contains(document.activeElement)) ctx.renderDrawer();
     } catch (_) { /* EveJS busy: keep the last intel */ }
   }

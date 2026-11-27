@@ -43,11 +43,62 @@ doing, and orders for your own corporation's bots.
 - **Map overlays.** Colour by security, sovereignty, bots, territory, mining
   or kills, and draw the live trade routes.
 - **Orders.** From a system's panel, send your corporation's bots to mine
-  or defend it, and claim or unclaim it.
+  it or to gate camp and patrol it, and claim or unclaim it.
 - **Same look as the Playerbots dashboard**, using its stylesheet.
 - **Its own container** (`territory-map`), so it never slows the game server.
 
 Claims are kept by Playerbots inside EveJS, so they survive restarts.
+
+## Guide: the intel dashboard
+
+**Pick your corporation.** The box at the top of the sidebar sets whose
+report you see and whose bots your orders go to. The map picks the
+corporation of a logged-in player the first time; your choice is remembered
+in this browser.
+
+**Read the map.** The buttons along the top change what system colours mean:
+
+| Mode | Colours |
+| --- | --- |
+| Security | True security, high to null |
+| Sovereignty | Who holds each system, by alliance; bubbles show held space |
+| Bots | How many Playerbots pilots are in each system |
+| Territory | Held systems bright, claimed systems dim, contested red, with 3D bubbles around each corporation's territory |
+| Activity | The main job bots are doing in each system, one colour per job (the legend lists them) |
+| Mining | Where bots are mining, few to many |
+| Kills | Kills in the last 24 hours, few to many |
+
+**Trade routes** draws the cargo runs bots are making right now as lines,
+coloured by job: selling, trade runs, hauling, alliance couriers and
+structure deliveries. The Trade tab has the same list, and can show only
+your corporation's routes.
+
+**Sidebar tabs.**
+
+- *My corp*: who is online and where, what your bots are doing (each job in
+  its colour), your held systems and open claims, expansion options one jump
+  out, your structures and your wars.
+- *Threats*: every system in or next to your space with war targets in it,
+  kills in the last hour or a contested claim, worst first. A red count on
+  the tab means something needs a look. Your space is your held systems,
+  claims, structures and the systems your pilots are in.
+- *Trade*, *Mining*, *Conflict*, *Structures*: New Eden at large: the
+  biggest cargo routes, where bots mine and fight, open wars and kill hot
+  spots with the latest kills, and who owns the most structures.
+
+Click any system name to fly there and open its panel.
+
+**Act from a system's panel.**
+
+- *Intel*: the main job there, miners and combat pilots, kills today and
+  this hour, cargo runs through it and structures in it.
+- *Orders* (when your corporation has bots): choose how many pilots, then
+  **Mine here** (miners work its belts) or **Gate camp + patrol** (half camp
+  its stargates, half patrol its belts and anomalies). Idle pilots go first;
+  busy ones drop their job and follow within two minutes. Both need a
+  station there, NPC or one of your Upwell stations.
+- *Territory*: who holds and who claims the system, any war over it, and
+  claim or unclaim for any corporation.
 
 ## Requirements
 
@@ -80,9 +131,9 @@ or Playerbots file.
 | Scroll | Zoom |
 | Click a system | System details and pilots |
 | Search box | Find a system by name and fly to it |
-| Security / Sovereignty / Bots / Territory / Mining / Kills | What the system colours show |
+| Security / Sovereignty / Bots / Territory / Activity / Mining / Kills | What the system colours show |
 | Territory section of the panel | Claim the system for a corporation, or remove a claim |
-| Orders section of the panel | Send your corporation's bots to mine or defend the system |
+| Orders section of the panel | Send your corporation's bots to mine the system, or to gate camp and patrol it |
 | Intel sidebar | Your corporation's report and New Eden at large; Hide/Intel toggles it |
 | Trade routes | Draw the cargo runs bots are making now |
 

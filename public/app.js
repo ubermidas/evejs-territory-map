@@ -103,7 +103,7 @@ const corpName = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${
 function colorFor(system) {
   const dim = new THREE.Color(css("--faint"));
   if (state.mode === "security") return securityColor(system.sec);
-  if (state.mode === "mining" || state.mode === "kills") return intelColor(system, dim);
+  if (state.mode === "mining" || state.mode === "kills" || state.mode === "activity") return intelColor(system, dim);
   if (state.mode === "territory") {
     if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
     const holder = holderOf(system.id);
@@ -232,7 +232,7 @@ function renderLegend() {
     const top = [...counts].sort((a, b) => b[1].n - a[1].n).slice(0, 12);
     if (!top.length) rows.push([css("--faint"), "No sovereignty held"]);
     for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`]);
-  } else if (state.mode === "mining" || state.mode === "kills") {
+  } else if (state.mode === "mining" || state.mode === "kills" || state.mode === "activity") {
     rows.push(...intelLegendRows(state.mode));
   } else if (state.mode === "territory") {
     const claims = Object.entries(state.live?.claims || {}).sort((a, b) => corpName(a[0]).localeCompare(corpName(b[0])));
