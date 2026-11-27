@@ -96,7 +96,7 @@ function readRequestBody(request, limit = 4096) {
     const chunks = [];
     request.on("data", (chunk) => {
       size += chunk.length;
-      if (size > limit) { reject(new Error("TOO_LARGE")); request.destroy(); return; }
+      if (size > limit) { request.removeAllListeners("data"); request.resume(); reject(new Error("TOO_LARGE")); return; }
       chunks.push(chunk);
     });
     request.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
@@ -115,9 +115,14 @@ async function serveClaim(request, response, action) {
     return send(response, 415, JSON.stringify({ error: "JSON_REQUIRED", message: "Send JSON." }));
   }
   let input;
-  try { input = JSON.parse(await readRequestBody(request) || "{}"); } catch (_) {
+  try { input = JSON.parse(await readRequestBody(request) || "{}"); } catch (error) {
+    if (error.message === "TOO_LARGE") {
+      response.setHeader("connection", "close");
+      return send(response, 413, JSON.stringify({ error: "TOO_LARGE", message: "Request too large." }));
+    }
     return send(response, 400, JSON.stringify({ error: "BAD_REQUEST", message: "Invalid JSON." }));
   }
+  if (!input || typeof input !== "object") return send(response, 400, JSON.stringify({ error: "BAD_REQUEST", message: "Send a JSON object." }));
   const body = JSON.stringify({ corporationID: Number(input.corporationID) || 0, systemID: Number(input.systemID) || 0,
     ...(action === "command" ? { action: String(input.action || "").slice(0, 20), count: Number(input.count) || 0 } : {}) });
   try {

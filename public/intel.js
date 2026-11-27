@@ -6,7 +6,7 @@ const INTEL_MS = 20000;
 const STORE_KEY = "territoryMap.corporation";
 const TABS = [["corp", "My corp"], ["threats", "Threats"], ["trade", "Trade"], ["mining", "Mining"], ["conflict", "Conflict"], ["structures", "Structures"]];
 const STATE_LABELS = { 2: "Anchoring", 100: "Online", 101: "Fitting", 102: "Onlining", 110: "Online", 111: "Armor reinforced",
-  112: "Armor vulnerable", 113: "Hull reinforced", 114: "Hull vulnerable", 115: "Anchor vulnerable", 116: "Deploying", 118: "Forward base" };
+  112: "Armor vulnerable", 113: "Hull reinforced", 114: "Hull vulnerable", 115: "Anchor vulnerable", 116: "Deploying", 118: "Invulnerable" };
 const ACTIVITY_LABELS = { mine: "Mining", sell: "Selling", "trade-run": "Trade runs", haul: "Hauling", combat: "Combat", "pi-collect": "Planetary collection",
   colony: "Planetary setup", industry: "Industry", upgrade: "Ship upgrades", fit: "Fitting", relocate: "Relocating", sovereignty: "Sovereignty",
   "agent-mission": "Missions", "alliance-courier": "Alliance courier", "structure-procurement": "Buying structures",
@@ -273,7 +273,7 @@ export function intelDrawerHTML(system) {
         <button class="btn" type="button" data-order="defend">Defend here</button>
       </div>
       <p class="muted map-rule">Sends your corporation's bots, idle ones first; busy ones finish their current step and then come. Mining needs asteroid belts and a station (NPC, or one of your Upwell stations) in the system.</p>
-      ${ui.order.message ? `<p class="${ui.order.error ? "map-error" : "muted"}" role="status">${esc(ui.order.message)}</p>` : ""}`
+      ${ui.order.message && ui.order.systemID === system.id ? `<p class="${ui.order.error ? "map-error" : "muted"}" role="status">${esc(ui.order.message)}</p>` : ""}`
     : "";
   return `
     <h3 class="map-section">Intel</h3>
@@ -297,7 +297,7 @@ export function bindIntelDrawer(system) {
 }
 
 async function sendOrder(action, system) {
-  ui.order = { ...ui.order, message: action === "mine" ? "Sending miners…" : "Sending pilots…", error: false };
+  ui.order = { ...ui.order, systemID: system.id, message: action === "mine" ? "Sending miners…" : "Sending pilots…", error: false };
   ctx.renderDrawer();
   try {
     const response = await fetch("/api/map/command", {

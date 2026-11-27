@@ -36,6 +36,7 @@ test("relays map data with the token and keeps files inside public/", async () =
     body: JSON.stringify({ corporationID: 98000001, systemID: 30000142, extra: "dropped" }) });
   assert.equal((await post({ "content-type": "application/json", origin: "http://evil.example" })).status, 403);
   assert.equal((await post({ "content-type": "text/plain" })).status, 415);
+  assert.equal((await fetch(`${base}/api/map/claim`, { method: "POST", headers: { "content-type": "application/json" }, body: "x".repeat(10000) })).status, 413);
   assert.equal((await post({ "content-type": "application/json" })).status, 200);
   const relayed = seen.find(([url]) => url === "/v1/map/claim");
   assert.deepEqual(relayed[2], { corporationID: 98000001, systemID: 30000142 });

@@ -243,7 +243,7 @@ canvas.addEventListener("pointerup", (event) => {
 });
 
 function select(system, fly) {
-  if (state.selected !== system) territoryUI.message = "";
+  if (state.selected !== system) { territoryUI.message = ""; state.showAllPilots = false; }
   state.selected = system;
   selection.position.copy(system.position);
   selection.visible = true;
@@ -271,14 +271,17 @@ function renderDrawer() {
         <dt>Sovereignty</dt><dd>${owner ? esc(owner.name) : "<span class=\"muted\">None</span>"}</dd>
         <dt>Pilots</dt><dd>${bots.length}</dd>
       </dl>
-      ${bots.length ? `<table><tbody>${bots.map(([, name, corporationID, docked]) =>
-        `<tr><td>${esc(name)}<br><span class="muted">${esc(corp(corporationID))}</span></td><td>${docked ? "Docked" : "In space"}</td></tr>`).join("")}</tbody></table>`
-        : `<p class="muted">No Playerbots pilots here.</p>`}
       ${intelDrawerHTML(system)}
       ${territoryHTML(system)}
+      <h3 class="map-section">Pilots (${bots.length})</h3>
+      ${bots.length ? `<table><tbody>${(state.showAllPilots ? bots : bots.slice(0, 12)).map(([, name, corporationID, docked]) =>
+        `<tr><td>${esc(name)}<br><span class="muted">${esc(corp(corporationID))}</span></td><td>${docked ? "Docked" : "In space"}</td></tr>`).join("")}</tbody></table>
+        ${bots.length > 12 && !state.showAllPilots ? `<button class="btn" type="button" id="all-pilots">Show all ${bots.length} pilots</button>` : ""}`
+        : `<p class="muted">No Playerbots pilots here.</p>`}
     </div>`;
   drawer.hidden = false;
   $("drawer-close").addEventListener("click", () => { state.selected = null; selection.visible = false; drawer.hidden = true; });
+  $("all-pilots")?.addEventListener("click", () => { state.showAllPilots = true; renderDrawer(); });
   bindTerritory(system);
   bindIntelDrawer(system);
 }
