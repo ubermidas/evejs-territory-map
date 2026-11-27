@@ -243,16 +243,16 @@ export function intelColor(system, dim) {
   const { THREE, css } = ctx;
   if (ctx.state.mode === "activity") {
     const entry = ui.intel?.activityBySystem?.[system.id];
-    if (!entry) return dim.multiplyScalar(0.35);
+    if (!entry) return dim.multiplyScalar(0.75);
     return new THREE.Color(taskColor(entry[0])).multiplyScalar(0.55 + Math.min(0.45, Math.log10(entry[1] + 1) / 2));
   }
   if (ctx.state.mode === "mining") {
     const count = ui.intel?.mining?.[system.id] || 0;
-    if (!count) return dim.multiplyScalar(0.4);
+    if (!count) return dim.multiplyScalar(0.75);
     return new THREE.Color(css("--good")).lerp(new THREE.Color(css("--warn")), Math.min(1, Math.log10(count + 1) / 1.5));
   }
   const kills = ui.intel?.kills?.[system.id];
-  if (!kills) return dim.multiplyScalar(0.4);
+  if (!kills) return dim.multiplyScalar(0.75);
   return new THREE.Color(css("--warn")).lerp(new THREE.Color(css("--bad")), Math.min(1, Math.log10(kills[0] + 1) / 1.5));
 }
 

@@ -104,6 +104,7 @@ function frame() {
   iconUniforms.uZoom.value = Math.min(2.4, Math.max(0.75, Math.sqrt(homeDistance / Math.max(1, distance))));
   renderer.render(scene, camera);
   placeLabels();
+  placeNames();
   requestAnimationFrame(frame);
 }
 
@@ -179,14 +180,14 @@ function colorFor(system) {
     if (holder) return ownerColor(`c${holder}`);
     const claim = claimantsOf(system.id)[0];
     if (claim) return ownerColor(`c${claim.corporationID}`).multiplyScalar(0.6); // claimed, not yet captured
-    return dim.multiplyScalar(system.sec > 0 ? 0.5 : 0.95); // claimable null-sec stands out a little
+    return system.sec > 0 ? dim : new THREE.Color(css("--muted")); // claimable null-sec stands out a little
   }
   if (state.mode === "sovereignty") {
     const owner = ownerOf(system.id);
-    return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.6);
+    return owner ? ownerColor(owner.id) : dim;
   }
   const count = state.live?.bots?.[system.id]?.length || 0;
-  if (!count) return dim.multiplyScalar(0.7);
+  if (!count) return dim;
   return new THREE.Color(css("--accent")).lerp(new THREE.Color(css("--warn")), Math.min(1, Math.log10(count) / 2));
 }
 
@@ -297,6 +298,48 @@ function drawLabels(groups) {
   labelGroups = [...groups.values()];
   layer.innerHTML = labelGroups.map((group, index) =>
     `<button type="button" class="map-label" data-owner="${esc(group.key)}" data-index="${index}"><i style="background:#${ownerColor(group.key).getHexString()}"></i>${esc(group.name)}<small>${group.systems.length}</small></button>`).join("");
+}
+
+// System names appear once you zoom in far enough to tell systems apart: the
+// nearest ones to the centre of the view, never overlapping each other.
+const NAME_POOL = 80;
+function placeNames() {
+  const layer = $("names");
+  if (!layer || !state.systems.length) return;
+  const distance = camera.position.distanceTo(controls.target);
+  const show = distance < homeDistance * 0.22;
+  if (!show) { if (layer.childElementCount) layer.replaceChildren(); return; }
+  while (layer.childElementCount < NAME_POOL) {
+    const node = document.createElement("span");
+    node.className = "map-name";
+    layer.append(node);
+  }
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const candidates = [];
+  for (const system of state.systems) {
+    if (system.position.distanceToSquared(controls.target) > distance * distance * 1.6) continue;
+    projected.copy(system.position).project(camera);
+    if (projected.z >= 1 || Math.abs(projected.x) > 1 || Math.abs(projected.y) > 1) continue;
+    candidates.push([system, projected.x, projected.y, projected.x * projected.x + projected.y * projected.y]);
+  }
+  candidates.sort((a, b) => a[3] - b[3]);
+  const placed = [];
+  let used = 0;
+  for (const [system, px, py] of candidates) {
+    if (used >= NAME_POOL) break;
+    const x = ((px + 1) / 2) * width;
+    const y = ((1 - py) / 2) * height;
+    const w = system.name.length * 6.5 + 8;
+    const box = [x + 6, y - 7, x + 6 + w, y + 7];
+    if (placed.some((other) => box[0] < other[2] && box[2] > other[0] && box[1] < other[3] && box[3] > other[1])) continue;
+    placed.push(box);
+    const node = layer.children[used++];
+    if (node.textContent !== system.name) node.textContent = system.name;
+    node.style.transform = `translate(${box[0]}px, ${box[1]}px)`;
+    node.style.visibility = "visible";
+  }
+  for (let index = used; index < layer.childElementCount; index += 1) layer.children[index].style.visibility = "hidden";
 }
 
 const projected = new THREE.Vector3();
@@ -584,7 +627,7 @@ canvas.addEventListener("pointermove", (event) => {
   const tip = $("tooltip");
   if (!system) { tip.hidden = true; canvas.style.cursor = ""; return; }
   const bots = state.live?.bots?.[system.id]?.length || 0;
-  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span><small>${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}${intelTooltip(system)}</small>`;
+  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span>${system.region ? ` <span class="muted">${esc(system.region)}</span>` : ""}<small>${system.star ? `Class ${system.star} star · ` : ""}${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}${intelTooltip(system)}</small>`;
   tip.style.left = `${event.offsetX}px`;
   tip.style.top = `${event.offsetY}px`;
   tip.hidden = false;
@@ -625,6 +668,7 @@ function renderDrawer() {
       <button class="btn" type="button" id="drawer-close" aria-label="Close">Close</button></div>
     <div class="panel-body">
       <dl>
+        <dt>Star</dt><dd>${starClass(system) ? `Class ${system.star}` : "<span class=\"muted\">Unknown</span>"}</dd>
         <dt>System ID</dt><dd>${system.id}</dd>
         <dt>Sovereignty</dt><dd>${owner ? esc(owner.name) : "<span class=\"muted\">None</span>"}</dd>
         <dt>Pilots</dt><dd>${bots.length}</dd>

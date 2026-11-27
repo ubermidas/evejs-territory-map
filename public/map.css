@@ -81,3 +81,6 @@ body:not(.intel-closed) .map-legend { left: 392px; }
 .map-labels { z-index: 1; }
 .intel, .intel-open, .map-legend { z-index: 3; }
 .map-drawer { z-index: 4; }
+.map-names { inset: 0; overflow: hidden; pointer-events: none; position: absolute; z-index: 1; }
+.map-name { color: var(--muted); font-size: 11px; left: 0; line-height: 14px; position: absolute; text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg); top: 0; white-space: nowrap; }
+.map-view { min-width: 42px; }

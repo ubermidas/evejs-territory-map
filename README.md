@@ -70,7 +70,8 @@ in this browser.
 | Kills | Kills in the last 24 hours, few to many |
 
 Systems are drawn as sharp icons that keep their size as you zoom, rather than
-soft dots. Star classes come from the Playerbots add-on's static map; an add-on
+soft dots. Zoom in and system names appear beside them; hovering or clicking a
+system shows its region and star class. Star classes come from the Playerbots add-on's static map; an add-on
 built before star classes were added leaves the Stars view grey.
 
 **Trade routes** draws the cargo runs bots are making right now as lines,
