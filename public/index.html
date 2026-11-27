@@ -20,7 +20,10 @@
         <button class="btn" type="button" data-mode="sovereignty" aria-pressed="false">Sovereignty</button>
         <button class="btn" type="button" data-mode="bots" aria-pressed="false">Bots</button>
         <button class="btn" type="button" data-mode="territory" aria-pressed="false">Territory</button>
+        <button class="btn" type="button" data-mode="mining" aria-pressed="false">Mining</button>
+        <button class="btn" type="button" data-mode="kills" aria-pressed="false">Kills</button>
       </div>
+      <button class="btn map-routes" type="button" id="routes-toggle" aria-pressed="false">Trade routes</button>
       <div class="server-status" title="Connection to EveJS">
         <span id="live-dot" class="live-dot paused"></span>
         <span class="server-status-text"><strong id="live-state">Connecting…</strong><small id="live-time"></small></span>
@@ -29,6 +32,15 @@
     <main class="map-stage">
       <canvas id="map" aria-label="3D starmap of New Eden"></canvas>
       <div class="map-tooltip" id="tooltip" hidden></div>
+      <aside class="intel panel" id="intel" aria-label="Intel">
+        <div class="intel-head">
+          <select class="field" id="my-corp" aria-label="Your corporation"></select>
+          <button class="btn" type="button" id="intel-close" aria-label="Hide intel">Hide</button>
+        </div>
+        <nav class="intel-tabs" id="intel-tabs" role="tablist"></nav>
+        <div class="intel-body" id="intel-body"></div>
+      </aside>
+      <button class="btn intel-open" type="button" id="intel-open" hidden>Intel</button>
       <div class="map-legend" id="legend"></div>
       <p class="map-hint muted">Drag to rotate · right-drag to pan · scroll to zoom · click a system</p>
     </main>

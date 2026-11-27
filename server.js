@@ -61,6 +61,21 @@ function readLive() {
   return live.pending;
 }
 
+// Intel per corporation, cached briefly and shared between open tabs.
+const intel = new Map();
+function readIntel(corp) {
+  const entry = intel.get(corp) || {};
+  if (entry.body && Date.now() - entry.at < LIVE_CACHE_MS * 2) return Promise.resolve(entry.body);
+  if (entry.pending) return entry.pending;
+  entry.pending = upstream(`/v1/map/intel?corp=${corp}`).then((body) => {
+    if (intel.size > 20) intel.clear();
+    intel.set(corp, { body, at: Date.now() });
+    return body;
+  }).finally(() => { entry.pending = null; });
+  intel.set(corp, entry);
+  return entry.pending;
+}
+
 function send(response, status, body, type = "application/json") {
   response.writeHead(status, { ...HEADERS, "content-type": type, "cache-control": "no-store" });
   response.end(body);
@@ -103,10 +118,12 @@ async function serveClaim(request, response, action) {
   try { input = JSON.parse(await readRequestBody(request) || "{}"); } catch (_) {
     return send(response, 400, JSON.stringify({ error: "BAD_REQUEST", message: "Invalid JSON." }));
   }
-  const body = JSON.stringify({ corporationID: Number(input.corporationID) || 0, systemID: Number(input.systemID) || 0 });
+  const body = JSON.stringify({ corporationID: Number(input.corporationID) || 0, systemID: Number(input.systemID) || 0,
+    ...(action === "command" ? { action: String(input.action || "").slice(0, 20), count: Number(input.count) || 0 } : {}) });
   try {
     const result = await upstream(`/v1/map/${action}`, { method: "POST", body, passStatus: true });
     live.at = 0; // show the change on the next refresh
+    intel.clear();
     send(response, result.status, result.body);
   } catch (error) {
     log("WARN", `${action} failed: ${error.message}`);
@@ -128,13 +145,17 @@ function serveFile(response, pathname) {
 
 const server = http.createServer((request, response) => {
   const { pathname, search } = new URL(request.url, "http://localhost");
-  if (request.method === "POST" && (pathname === "/api/map/claim" || pathname === "/api/map/unclaim")) {
+  if (request.method === "POST" && (pathname === "/api/map/claim" || pathname === "/api/map/unclaim" || pathname === "/api/map/command")) {
     return serveClaim(request, response, pathname.slice(9));
   }
   if (request.method !== "GET") return send(response, 405, JSON.stringify({ error: "METHOD_NOT_ALLOWED" }));
   if (pathname === "/api/health") return send(response, 200, JSON.stringify({ ok: true }));
   if (pathname === "/api/map/static") return serveApi(response, readStatic);
   if (pathname === "/api/map/live") return serveApi(response, readLive);
+  if (pathname === "/api/map/intel") {
+    const corp = Math.trunc(Number(new URLSearchParams(search).get("corp"))) || 0;
+    return serveApi(response, () => readIntel(corp));
+  }
   if (pathname === "/api/map/corporations") {
     const q = new URLSearchParams(search).get("q") || "";
     return serveApi(response, () => upstream(`/v1/map/corporations?q=${encodeURIComponent(q.slice(0, 80))}`));

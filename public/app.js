@@ -2,6 +2,7 @@
 // the Playerbots pilots in each system and live sovereignty.
 import * as THREE from "./vendor/three.module.min.js";
 import { OrbitControls } from "./vendor/OrbitControls.js";
+import { initIntel, intelColor, intelLegendRows, intelTooltip, intelDrawerHTML, bindIntelDrawer } from "./intel.js";
 
 const SCALE = 1e-15;            // EVE metres to scene units (New Eden is about 200 units across)
 const KSPACE_MAX_ID = 31000000; // wormhole and abyssal systems are not on the starmap
@@ -12,6 +13,8 @@ const css = (name) => getComputedStyle(document.documentElement).getPropertyValu
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
 const state = { mode: "security", systems: [], byID: new Map(), byName: new Map(), live: null, selected: null, hovered: -1 };
+const adjacency = new Map();
+const neighbours = (id) => adjacency.get(Number(id)) || new Set();
 
 // ---------------------------------------------------------------- scene
 
@@ -97,6 +100,7 @@ const corpName = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${
 function colorFor(system) {
   const dim = new THREE.Color(css("--faint"));
   if (state.mode === "security") return securityColor(system.sec);
+  if (state.mode === "mining" || state.mode === "kills") return intelColor(system, dim);
   if (state.mode === "territory") {
     if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
     const claim = claimantsOf(system.id)[0];
@@ -137,6 +141,8 @@ function renderLegend() {
     const top = [...counts].sort((a, b) => b[1].n - a[1].n).slice(0, 12);
     if (!top.length) rows.push([css("--faint"), "No sovereignty held"]);
     for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`]);
+  } else if (state.mode === "mining" || state.mode === "kills") {
+    rows.push(...intelLegendRows(state.mode));
   } else if (state.mode === "territory") {
     const claims = Object.entries(state.live?.claims || {}).sort((a, b) => corpName(a[0]).localeCompare(corpName(b[0])));
     if (Object.keys(state.live?.contested || {}).length) rows.push([css("--bad"), `Contested (${Object.keys(state.live.contested).length})`]);
@@ -175,6 +181,10 @@ function build(data) {
   for (const [from, to] of data.links) {
     const a = state.byID.get(from);
     const b = state.byID.get(to);
+    for (const [x, y] of [[from, to], [to, from]]) {
+      if (!adjacency.has(x)) adjacency.set(x, new Set());
+      adjacency.get(x).add(y);
+    }
     if (a && b) segments.push(a.position.x, a.position.y, a.position.z, b.position.x, b.position.y, b.position.z);
   }
   const lines = new THREE.BufferGeometry();
@@ -216,7 +226,7 @@ canvas.addEventListener("pointermove", (event) => {
   const tip = $("tooltip");
   if (!system) { tip.hidden = true; canvas.style.cursor = ""; return; }
   const bots = state.live?.bots?.[system.id]?.length || 0;
-  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span><small>${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}</small>`;
+  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span><small>${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}${intelTooltip(system)}</small>`;
   tip.style.left = `${event.offsetX}px`;
   tip.style.top = `${event.offsetY}px`;
   tip.hidden = false;
@@ -264,11 +274,13 @@ function renderDrawer() {
       ${bots.length ? `<table><tbody>${bots.map(([, name, corporationID, docked]) =>
         `<tr><td>${esc(name)}<br><span class="muted">${esc(corp(corporationID))}</span></td><td>${docked ? "Docked" : "In space"}</td></tr>`).join("")}</tbody></table>`
         : `<p class="muted">No Playerbots pilots here.</p>`}
+      ${intelDrawerHTML(system)}
       ${territoryHTML(system)}
     </div>`;
   drawer.hidden = false;
   $("drawer-close").addEventListener("click", () => { state.selected = null; selection.visible = false; drawer.hidden = true; });
   bindTerritory(system);
+  bindIntelDrawer(system);
 }
 
 // ---------------------------------------------------------------- territory
@@ -476,6 +488,9 @@ async function start() {
   list.innerHTML = state.systems.map((s) => `<option value="${esc(s.name)}">`).join("");
   document.body.append(list);
   refreshLive();
+  initIntel({ THREE, scene, state, $, css, esc, getJSON, select, recolor, renderDrawer, neighbours,
+    // Your corporation is the default in the claim picker.
+    onCorporation: (id) => { if (id && !territoryUI.chosen) territoryUI.chosen = String(id); } });
 }
 
 start();
