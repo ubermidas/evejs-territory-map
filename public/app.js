@@ -298,9 +298,7 @@ function territoryHTML(system) {
       ${wars.length ? `<br><span class="muted">${wars[0]}</span>` : ""}</td>
       <td><button class="btn danger" type="button" data-unclaim="${corporationID}">Unclaim</button></td></tr>`;
   }).join("");
-  const options = territoryUI.corporations
-    .filter(([id]) => !claimants.some((c) => c.corporationID === id))
-    .map(([id, name, bots]) => `<option value="${id}"${String(id) === territoryUI.chosen ? " selected" : ""}>${esc(name)}${bots ? ` (${bots} bots)` : ""}</option>`).join("");
+  const options = optionsHTML(system);
   return `
     <h3 class="map-section">Territory${contested ? ` <span class="map-contested">Contested</span>` : ""}</h3>
     ${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="muted">No corporation claims this system.</p>`}
@@ -309,8 +307,44 @@ function territoryHTML(system) {
       <select class="field" id="corp-pick" aria-label="Corporation">${options || "<option value=\"\">No corporations found</option>"}</select>
       <button class="btn primary" type="button" id="claim-btn"${options ? "" : " disabled"}>Claim system</button>
     </div>
+    <p class="muted map-rule" id="corp-hint"></p>
     <p class="muted map-rule">Up to 5 claims per corporation. The first must be its headquarters system, each next one a stargate jump from a system it holds.</p>
     ${territoryUI.message ? `<p class="${territoryUI.error ? "map-error" : "muted"}" role="status">${esc(territoryUI.message)}</p>` : ""}`;
+}
+
+function optionsHTML(system) {
+  const claimants = claimantsOf(system.id);
+  return territoryUI.corporations
+    .filter(([id]) => !claimants.some((c) => c.corporationID === id))
+    .map(([id, name, bots]) => `<option value="${id}"${String(id) === territoryUI.chosen ? " selected" : ""}>${esc(name)}${bots ? ` (${bots} bots)` : ""}</option>`).join("");
+}
+
+// Where the chosen corporation can claim next.
+function renderHint() {
+  const hint = $("corp-hint");
+  if (!hint) return;
+  const id = Number($("corp-pick")?.value);
+  const entry = territoryUI.corporations.find(([corporationID]) => corporationID === id);
+  if (!entry) { hint.innerHTML = ""; return; }
+  const held = state.live?.claims?.[id] || [];
+  const link = (systemID) => {
+    const system = state.byID.get(Number(systemID));
+    return system ? `<a href="#" data-fly="${system.id}">${esc(system.name)}</a>` : `system ${Number(systemID)}`;
+  };
+  if (held.length) {
+    hint.innerHTML = `Holds ${held.length}/5: ${held.map(link).join(", ")}.`;
+  } else {
+    const hq = entry[3] || [];
+    hint.innerHTML = hq.length ? `No claims yet. The first goes in its headquarters: ${hq.map(link).join(", ")}.`
+      : "No claims yet, and it has no headquarters station or structure to claim from.";
+  }
+  for (const anchor of hint.querySelectorAll("[data-fly]")) {
+    anchor.addEventListener("click", (event) => {
+      event.preventDefault();
+      const system = state.byID.get(Number(anchor.dataset.fly));
+      if (system) select(system, true);
+    });
+  }
 }
 
 async function loadCorporations(force) {
@@ -319,7 +353,14 @@ async function loadCorporations(force) {
     const data = await getJSON(`/api/map/corporations?q=${encodeURIComponent(territoryUI.query)}`);
     territoryUI.corporations = data.corporations || [];
     territoryUI.loadedAt = Date.now();
-    if (state.selected) renderDrawer();
+    // Update the picker in place, so typing in the search box keeps focus.
+    const pick = $("corp-pick");
+    if (state.selected && pick) {
+      const options = optionsHTML(state.selected);
+      pick.innerHTML = options || "<option value=\"\">No corporations found</option>";
+      $("claim-btn").disabled = !options;
+      renderHint();
+    }
   } catch (_) { /* keep the last list */ }
 }
 
@@ -353,7 +394,8 @@ function bindTerritory(system) {
     clearTimeout(timer);
     timer = setTimeout(() => { territoryUI.query = search.value.trim(); loadCorporations(true); }, 350);
   });
-  $("corp-pick").addEventListener("change", (event) => { territoryUI.chosen = event.target.value; });
+  $("corp-pick").addEventListener("change", (event) => { territoryUI.chosen = event.target.value; renderHint(); });
+  renderHint();
   $("claim-btn").addEventListener("click", () => {
     const corporationID = Number($("corp-pick").value);
     if (corporationID) postClaim("claim", corporationID, system.id);
