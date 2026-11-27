@@ -55,7 +55,7 @@ html, body { height: 100%; margin: 0; overflow: hidden; }
 .intel-section h3 { color: var(--muted); font-size: 12px; font-weight: 600; letter-spacing: .04em; margin: 16px 0 6px; text-transform: uppercase; }
 .intel-list { margin: 0; padding-left: 18px; }
 .intel-list li { margin: 3px 0; }
-.intel-stats { display: grid; gap: 6px; grid-template-columns: repeat(4, 1fr); margin: 10px 0 4px; }
+.intel-stats { display: grid; gap: 6px; grid-template-columns: repeat(5, 1fr); margin: 10px 0 4px; }
 .intel-stats div { background: var(--raised); border-radius: var(--radius-sm); padding: 6px 8px; text-align: center; }
 .intel-stats b { display: block; font-size: 16px; }
 .intel-stats span { color: var(--muted); font-size: 11px; }

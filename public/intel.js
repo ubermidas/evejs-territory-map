@@ -54,20 +54,22 @@ function corpTab() {
   const esc = ctx.esc;
   const allianceName = corp.allianceID ? ui.intel.alliances[corp.allianceID] : "";
   const activity = top(corp.activity, 12).map(([kind, count]) => `<span class="chip">${esc(ACTIVITY_LABELS[kind] || kind)} <b>${count}</b></span>`).join("");
-  const claims = corp.claims.length
-    ? `<ol class="intel-list">${corp.claims.map((id, index) => `<li>${flyLink(id)}${index === 0 ? ' <span class="muted">station system</span>' : ""}</li>`).join("")}</ol>`
-    : corp.anchors.length
-      ? empty(`No claims yet. It can claim ${corp.anchors.map(flyLink).join(", ")} first.`)
-      : empty("No claims. Anchor an Upwell station in null-sec to start claiming territory.");
+  const owned = corp.owned || [];
+  const claims = `${owned.length ? `<p><b>Held by sovereignty (${owned.length})</b></p><ul class="intel-list">${owned.map((id) => `<li>${flyLink(id)}</li>`).join("")}</ul>` : ""}
+    ${corp.claims.length
+      ? `<p><b>Open claims (${corp.claims.length}/5)</b> <span class="muted">captured when your pilots take their sovereignty hubs</span></p><ul class="intel-list">${corp.claims.map((id) => `<li>${flyLink(id)}${corp.anchors.includes(id) ? ' <span class="muted">station system</span>' : ""}</li>`).join("")}</ul>`
+      : corp.anchors.length || owned.length
+        ? empty("No open claims. Pick an expansion option below and claim it from the system panel.")
+        : empty("No territory. Anchor an Upwell station in null-sec to start claiming.")}`;
   // Expansion: null-sec systems one jump from its claims.
-  const claimed = new Set(corp.claims);
+  const claimed = new Set([...corp.claims, ...owned]);
   const options = new Map();
-  for (const id of corp.claims) for (const next of ctx.neighbours(id)) {
+  for (const id of [...corp.claims, ...owned, ...corp.anchors]) for (const next of ctx.neighbours(id)) {
     const system = sys(next);
     if (system && system.sec <= 0 && !claimed.has(next)) options.set(next, system);
   }
   const claimants = (id) => Object.entries(ctx.state.live?.claims || {}).filter(([, list]) => list.includes(id)).map(([c]) => corpLabel(c));
-  const expansion = corp.claims.length && corp.claims.length < 5 && options.size
+  const expansion = corp.claims.length < 5 && options.size
     ? section("Expansion options", `<ul class="intel-list">${[...options.keys()].sort((a, b) => claimants(a).length - claimants(b).length || a - b).slice(0, 10)
       .map((id) => `<li>${flyLink(id)} <span class="muted">${claimants(id).length ? `claimed by ${esc(claimants(id).join(", "))}` : "unclaimed"}</span></li>`).join("")}</ul>`)
     : "";
@@ -90,6 +92,7 @@ function corpTab() {
       <h2>${esc(corp.name)}${corp.ticker ? ` <span class="muted">[${esc(corp.ticker)}]</span>` : ""}</h2>
       <p class="muted">${allianceName ? `${esc(allianceName)} · ` : ""}${corp.memberCount} members · ${corp.botCount} bots · ${corp.botRun ? "bot-run" : "player-run"}</p>
       <div class="intel-stats">
+        <div><b>${owned.length}</b><span>held</span></div>
         <div><b>${corp.claims.length}/5</b><span>claims</span></div>
         <div><b>${corp.structures.length}</b><span>structures</span></div>
         <div><b>${corp.wars.length}</b><span>wars</span></div>

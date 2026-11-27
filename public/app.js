@@ -95,6 +95,9 @@ function claimantsOf(id) {
   return out;
 }
 
+// The corporation holding a system's sovereignty, if any.
+const holderOf = (id) => Number(state.live?.sovereignty?.[id]?.[1]) || 0;
+
 const corpName = (id) => state.live?.corporations?.[id] || (id ? `Corporation ${id}` : "");
 
 function colorFor(system) {
@@ -103,8 +106,10 @@ function colorFor(system) {
   if (state.mode === "mining" || state.mode === "kills") return intelColor(system, dim);
   if (state.mode === "territory") {
     if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
+    const holder = holderOf(system.id);
+    if (holder) return ownerColor(`c${holder}`);
     const claim = claimantsOf(system.id)[0];
-    if (claim) return ownerColor(`c${claim.corporationID}`);
+    if (claim) return ownerColor(`c${claim.corporationID}`).multiplyScalar(0.6); // claimed, not yet captured
     return dim.multiplyScalar(system.sec > 0 ? 0.25 : 0.55); // claimable null-sec stands out a little
   }
   if (state.mode === "sovereignty") {
@@ -124,7 +129,93 @@ function recolor() {
     colors.setXYZ(index, c.r, c.g, c.b);
   });
   colors.needsUpdate = true;
+  drawBubbles();
   renderLegend();
+}
+
+// ---------------------------------------------------------------- territory bubbles
+
+// Soft 3D bubbles around every held or claimed system, in the holder's
+// colour (red where contested). Overlapping bubbles of one corporation merge
+// into one territory with a bright rim, like borders on the in-game map.
+let bubbles = null;
+const bubbleMaterial = new THREE.ShaderMaterial({
+  transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
+  uniforms: {},
+  vertexShader: `
+    varying vec3 vColor; varying float vRim;
+    void main() {
+      vColor = vec3(1.0);
+      #ifdef USE_INSTANCING_COLOR
+        vColor = instanceColor;
+      #endif
+      vec4 local = vec4(position, 1.0);
+      vec3 n = normal;
+      #ifdef USE_INSTANCING
+        local = instanceMatrix * local;
+        n = mat3(instanceMatrix) * n;
+      #endif
+      vec4 view = modelViewMatrix * local;
+      vec3 viewNormal = normalize(normalMatrix * n);
+      vRim = 1.0 - abs(dot(viewNormal, normalize(-view.xyz)));
+      gl_Position = projectionMatrix * view;
+    }`,
+  fragmentShader: `
+    varying vec3 vColor; varying float vRim;
+    void main() {
+      float alpha = 0.035 + pow(vRim, 3.0) * 0.32;
+      gl_FragColor = vec4(vColor * alpha, alpha);
+    }`,
+});
+
+function territorySystems() {
+  const out = new Map(); // systemID -> { corporationID, held, contested }
+  for (const [id, pair] of Object.entries(state.live?.sovereignty || {})) {
+    if (pair[1]) out.set(Number(id), { corporationID: Number(pair[1]), held: true });
+  }
+  for (const [corporationID, systems] of Object.entries(state.live?.claims || {})) {
+    for (const id of systems) if (!out.has(id)) out.set(id, { corporationID: Number(corporationID), held: false });
+  }
+  for (const id of Object.keys(state.live?.contested || {})) {
+    const entry = out.get(Number(id));
+    if (entry) entry.contested = true;
+  }
+  return out;
+}
+
+function bubbleRadius(system) {
+  let nearest = Infinity;
+  for (const id of neighbours(system.id)) {
+    const other = state.byID.get(id);
+    if (other) nearest = Math.min(nearest, system.position.distanceTo(other.position));
+  }
+  return Math.min(4, Math.max(0.8, Number.isFinite(nearest) ? nearest * 0.65 : 1.5));
+}
+
+function drawBubbles() {
+  if (bubbles) { scene.remove(bubbles); bubbles.geometry.dispose(); bubbles = null; }
+  if (state.mode !== "territory" && state.mode !== "sovereignty") return;
+  // Sovereignty mode shows held space only, coloured like its legend.
+  const entries = [...territorySystems()].map(([id, entry]) => [state.byID.get(id), entry])
+    .filter(([system, entry]) => system && (state.mode === "territory" || entry.held));
+  if (!entries.length) return;
+  const geometry = new THREE.SphereGeometry(1, 24, 16);
+  bubbles = new THREE.InstancedMesh(geometry, bubbleMaterial, entries.length);
+  const matrix = new THREE.Matrix4();
+  const bad = new THREE.Color(css("--bad"));
+  entries.forEach(([system, entry], index) => {
+    const radius = bubbleRadius(system) * (entry.held ? 1 : 0.8);
+    matrix.makeScale(radius, radius, radius).setPosition(system.position);
+    bubbles.setMatrixAt(index, matrix);
+    const key = state.mode === "sovereignty" ? ownerOf(system.id)?.id || `c${entry.corporationID}` : `c${entry.corporationID}`;
+    const color = entry.contested && state.mode === "territory" ? bad.clone() : ownerColor(key);
+    bubbles.setColorAt(index, entry.held ? color : color.multiplyScalar(0.55));
+  });
+  bubbles.instanceMatrix.needsUpdate = true;
+  if (bubbles.instanceColor) bubbles.instanceColor.needsUpdate = true;
+  bubbles.renderOrder = 2;
+  bubbles.frustumCulled = false;
+  scene.add(bubbles);
 }
 
 function renderLegend() {
@@ -146,9 +237,16 @@ function renderLegend() {
   } else if (state.mode === "territory") {
     const claims = Object.entries(state.live?.claims || {}).sort((a, b) => corpName(a[0]).localeCompare(corpName(b[0])));
     if (Object.keys(state.live?.contested || {}).length) rows.push([css("--bad"), `Contested (${Object.keys(state.live.contested).length})`]);
-    if (!claims.length) rows.push([css("--faint"), "No claims yet"]);
-    for (const [id, systems] of claims.slice(0, 14)) rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)} (${systems.length}/5)`]);
-    rows.push([css("--faint"), "Unclaimed null-sec (brighter) and empire space"]);
+    if (!claims.length && !Object.keys(state.live?.sovereignty || {}).length) rows.push([css("--faint"), "No territory yet"]);
+    const heldCount = new Map();
+    for (const [, pair] of Object.entries(state.live?.sovereignty || {})) if (pair[1]) heldCount.set(pair[1], (heldCount.get(pair[1]) || 0) + 1);
+    const parties = [...new Set([...claims.map(([id]) => Number(id)), ...heldCount.keys()])]
+      .sort((a, b) => corpName(a).localeCompare(corpName(b)));
+    for (const id of parties.slice(0, 14)) {
+      const open = (state.live?.claims?.[id] || []).length;
+      rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)}: ${heldCount.get(id) || 0} held, ${open}/5 claims`]);
+    }
+    rows.push([css("--faint"), "Bright: held by sovereignty · dim: claimed · bubbles mark territory"]);
   } else {
     rows.push([css("--accent"), "1 pilot"], [css("--warn"), "100+ pilots"], [css("--faint"), "No pilots"]);
   }
@@ -307,18 +405,20 @@ function warLabel(left, right) {
 
 function territoryHTML(system) {
   const claimants = claimantsOf(system.id);
-  const contested = claimants.length > 1;
-  const rows = claimants.map(({ corporationID, hq }) => {
+  const contested = Boolean(state.live?.contested?.[system.id]);
+  const holder = holderOf(system.id);
+  const rows = claimants.map(({ corporationID }) => {
     const held = state.live.claims[corporationID].length;
-    const rivals = contested ? claimants.filter((c) => c.corporationID !== corporationID) : [];
+    const rivals = [...claimants.filter((c) => c.corporationID !== corporationID), ...(holder && holder !== corporationID ? [{ corporationID: holder }] : [])];
     const wars = rivals.map((rival) => warLabel(corporationID, rival.corporationID)).filter(Boolean);
-    return `<tr><td>${esc(corpName(corporationID))}<br><span class="muted">${hq ? "Headquarters claim" : "Claim"} · ${held}/5 held</span>
+    return `<tr><td>${esc(corpName(corporationID))}<br><span class="muted">Claim · ${held}/5 open claims · captured when its sovereignty is taken</span>
       ${wars.length ? `<br><span class="muted">${wars[0]}</span>` : ""}</td>
       <td><button class="btn danger" type="button" data-unclaim="${corporationID}">Unclaim</button></td></tr>`;
   }).join("");
   const options = optionsHTML(system);
   return `
     <h3 class="map-section">Territory${contested ? ` <span class="map-contested">Contested</span>` : ""}</h3>
+    ${holder ? `<p>Held by <b>${esc(corpName(holder))}</b> (sovereignty).</p>` : ""}
     ${rows ? `<table><tbody>${rows}</tbody></table>` : `<p class="muted">No corporation claims this system.</p>`}
     ${system.sec > 0 || system.id >= 31000000 ? `<p class="muted map-rule">Only null-sec systems can be claimed.</p>` : `<div class="map-claim">
       <input class="field" id="corp-search" type="search" placeholder="Find a corporation by name or ID" value="${esc(territoryUI.query)}" aria-label="Find a corporation">
@@ -326,7 +426,7 @@ function territoryHTML(system) {
       <button class="btn primary" type="button" id="claim-btn"${options ? "" : " disabled"}>Claim system</button>
     </div>
     <p class="muted map-rule" id="corp-hint"></p>
-    <p class="muted map-rule">A corporation claims territory around an Upwell station it has anchored in null-sec: up to 5 systems, each a stargate jump from one it holds. Bot corporations claim on their own.</p>`}
+    <p class="muted map-rule">Territory starts at an Upwell station anchored in null-sec. A corporation has up to 5 open claims, each a stargate jump from its station or a system it claims or holds. Capturing a claimed system's sovereignty spends the claim and frees the slot. Bot corporations claim on their own.</p>`}
     ${territoryUI.message ? `<p class="${territoryUI.error ? "map-error" : "muted"}" role="status">${esc(territoryUI.message)}</p>` : ""}`;
 }
 
@@ -351,8 +451,9 @@ function renderHint() {
     const system = state.byID.get(Number(systemID));
     return system ? `<a href="#" data-fly="${system.id}">${esc(system.name)}</a>` : `system ${Number(systemID)}`;
   };
-  if (held.length) {
-    hint.innerHTML = `Holds ${held.length}/5: ${held.map(link).join(", ")}.`;
+  const owned = Object.entries(state.live?.sovereignty || {}).filter(([, pair]) => Number(pair[1]) === id).map(([systemID]) => Number(systemID));
+  if (held.length || owned.length) {
+    hint.innerHTML = `${owned.length ? `Holds ${owned.length} by sovereignty. ` : ""}${held.length}/5 open claims${held.length ? `: ${held.map(link).join(", ")}` : ""}.`;
   } else {
     const hq = entry[3] || [];
     hint.innerHTML = hq.length ? `No claims yet. The first goes where it has an Upwell station in null-sec: ${hq.map(link).join(", ")}.`

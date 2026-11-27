@@ -12,15 +12,20 @@ doing, and orders for your own corporation's bots.
   docked or in space.
 - **Live sovereignty.** Colour the map by sovereignty holder, by security, or
   by how many pilots are in each system.
-- **Territory in null-sec.** A corporation claims territory around an
-  Upwell station (a citadel, engineering complex or refinery) it has
-  anchored in null-sec: that system first, then up to five systems in all,
-  each a stargate jump from one it already holds. Bot corporations claim on
-  their own, one system every 30 minutes, preferring systems nobody claims.
-  The operator can claim and unclaim for any corporation, bot or player,
-  from the system panel. Systems claimed by more than one corporation are
-  contested and show in red. A corporation that loses its last Upwell
-  station in its territory loses its claims.
+- **Territory in null-sec.** Territory starts at an Upwell station (a
+  citadel, engineering complex or refinery) anchored in null-sec. A
+  corporation has up to five open claims at a time, each its station system
+  or a stargate jump from a system it claims or holds. Each claimed system
+  gets a neutral Sovereignty Hub; when the corporation's sovereignty pilots
+  capture it by Entosis, the system is held, the claim is spent and the slot
+  is free for the next claim. Bot corporations claim on their own, one
+  system every 30 minutes, preferring systems nobody claims or holds; the
+  operator can claim and unclaim for any corporation from the system panel.
+  A system claimed by two corporations, or claimed by one and held by
+  another, is contested and shows in red.
+- **3D territory bubbles.** Held and claimed systems glow inside soft
+  bubbles in their corporation's colour; neighbouring bubbles merge into one
+  territory with a bright border, and contested systems turn red.
 - **Wars over contested systems.** When a bot corporation contests a system,
   it declares a normal EveJS war on its rival, with the usual war bill,
   24-hour start timer and Crimewatch rules. Its war pilots hunt rival pilots
@@ -83,13 +88,14 @@ or Playerbots file.
 
 Wormhole and abyssal systems are left out, as on the in-game starmap.
 
-Only the operator manages claims. The map listens on 127.0.0.1 by default,
-so only someone at the server can open it; keep it that way unless you put
-it behind your own access control. Removing a corporation's first claim (its
-station system) removes all its claims, and removing any other claim also removes the
-ones no longer linked to the station system. Bot corporations claim
-again on their own; set `EVEJS_PLAYER_BOTS_TERRITORY_AUTOCLAIM=0` on the
-server to stop that.
+Anyone who can open the map can manage claims and send orders. It listens
+on 127.0.0.1 by default, so only someone at the server can open it; keep it
+that way unless you put it behind your own access control. Removing a claim
+also removes claims no longer linked to the station or held systems. Bot
+corporations claim again on their own; set
+`EVEJS_PLAYER_BOTS_TERRITORY_AUTOCLAIM=0` on the server to stop that.
+Capturing sovereignty needs the corporation to be in an alliance (the World
+seed in Playerbots founds one where needed).
 
 A war needs a bot corporation that owns a structure (its war headquarters),
 has a pilot who can declare war, and can pay the 100M ISK war bill. When no
