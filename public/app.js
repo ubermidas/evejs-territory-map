@@ -314,8 +314,10 @@ function territoryHTML(system) {
 
 function optionsHTML(system) {
   const claimants = claimantsOf(system.id);
+  const query = territoryUI.query.toLowerCase();
   return territoryUI.corporations
     .filter(([id]) => !claimants.some((c) => c.corporationID === id))
+    .filter(([id, name]) => !query || String(id) === query || name.toLowerCase().includes(query))
     .map(([id, name, bots]) => `<option value="${id}"${String(id) === territoryUI.chosen ? " selected" : ""}>${esc(name)}${bots ? ` (${bots} bots)` : ""}</option>`).join("");
 }
 
