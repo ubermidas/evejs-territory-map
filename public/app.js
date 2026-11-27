@@ -59,6 +59,7 @@ function resize() {
 function frame() {
   controls.update();
   renderer.render(scene, camera);
+  placeLabels();
   requestAnimationFrame(frame);
 }
 
@@ -70,11 +71,26 @@ function securityColor(sec) {
   return new THREE.Color(css("--sec-null"));
 }
 
+// Distinct colours: owners get evenly spread hues (golden angle) in the order
+// first seen, so neighbours on the map rarely look alike.
+const ownerIndex = new Map();
 function ownerColor(id) {
-  // A stable colour per owner, so an alliance keeps its colour between visits.
-  let h = 2166136261;
-  for (const ch of String(id)) h = Math.imul(h ^ ch.charCodeAt(0), 16777619);
-  return new THREE.Color().setHSL(((h >>> 0) % 360) / 360, 0.75, 0.58);
+  if (!ownerIndex.has(id)) ownerIndex.set(id, ownerIndex.size);
+  const index = ownerIndex.get(id);
+  const lightness = [0.6, 0.48, 0.72][Math.floor(index / 9) % 3];
+  return new THREE.Color().setHSL(((index * 137.508) % 360) / 360, 0.85, lightness);
+}
+
+// Give owners their colours in a stable order (by ID) the first time they appear.
+function assignOwnerColors() {
+  const keys = new Set();
+  for (const [allianceID, corporationID] of Object.values(state.live?.sovereignty || {})) {
+    keys.add(allianceID ? `a${allianceID}` : `c${corporationID}`);
+    if (corporationID) keys.add(`c${corporationID}`);
+  }
+  for (const corporationID of Object.keys(state.live?.claims || {})) keys.add(`c${corporationID}`);
+  [...keys].filter((key) => !ownerIndex.has(key)).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))
+    .forEach((key) => ownerColor(key));
 }
 
 function ownerOf(id) {
@@ -114,7 +130,7 @@ function colorFor(system) {
   }
   if (state.mode === "sovereignty") {
     const owner = ownerOf(system.id);
-    return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.6);
+    return owner ? ownerColor(owner.id) : dim.multiplyScalar(0.3);
   }
   const count = state.live?.bots?.[system.id]?.length || 0;
   if (!count) return dim.multiplyScalar(0.5);
@@ -163,7 +179,7 @@ const bubbleMaterial = new THREE.ShaderMaterial({
   fragmentShader: `
     varying vec3 vColor; varying float vRim;
     void main() {
-      float alpha = 0.035 + pow(vRim, 3.0) * 0.32;
+      float alpha = 0.06 + pow(vRim, 2.5) * 0.45;
       gl_FragColor = vec4(vColor * alpha, alpha);
     }`,
 });
@@ -192,9 +208,66 @@ function bubbleRadius(system) {
   return Math.min(4, Math.max(0.8, Number.isFinite(nearest) ? nearest * 0.65 : 1.5));
 }
 
+// Territory owners: their systems, a centre for the name tag, a colour key.
+function territoryGroups() {
+  const groups = new Map();
+  for (const [id, entry] of territorySystems()) {
+    const system = state.byID.get(id);
+    if (!system || (state.mode === "sovereignty" && !entry.held)) continue;
+    const owner = state.mode === "sovereignty" ? ownerOf(id) : null;
+    const key = owner ? owner.id : `c${entry.corporationID}`;
+    const name = owner ? owner.name : corpName(entry.corporationID);
+    if (!groups.has(key)) groups.set(key, { key, name, systems: [], center: new THREE.Vector3() });
+    groups.get(key).systems.push(system);
+  }
+  for (const group of groups.values()) {
+    for (const system of group.systems) group.center.add(system.position);
+    group.center.divideScalar(group.systems.length);
+  }
+  return groups;
+}
+
+let markers = null;
+let labelGroups = [];
+function drawLabels(groups) {
+  const layer = $("labels");
+  labelGroups = [...groups.values()];
+  layer.innerHTML = labelGroups.map((group, index) =>
+    `<button type="button" class="map-label" data-owner="${esc(group.key)}" data-index="${index}"><i style="background:#${ownerColor(group.key).getHexString()}"></i>${esc(group.name)}<small>${group.systems.length}</small></button>`).join("");
+}
+
+const projected = new THREE.Vector3();
+function placeLabels() {
+  const layer = $("labels");
+  if (!labelGroups.length || !layer) return;
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  const nodes = layer.children;
+  for (let index = 0; index < nodes.length; index += 1) {
+    projected.copy(labelGroups[index].center).project(camera);
+    const visible = projected.z < 1 && Math.abs(projected.x) < 1.1 && Math.abs(projected.y) < 1.1;
+    nodes[index].style.display = visible ? "" : "none";
+    if (visible) nodes[index].style.transform = `translate(${((projected.x + 1) / 2) * width}px, ${((1 - projected.y) / 2) * height}px) translate(-50%, -140%)`;
+  }
+}
+
+function flyToOwner(key) {
+  const group = territoryGroups().get(key);
+  if (!group) return;
+  let radius = 6;
+  for (const system of group.systems) radius = Math.max(radius, system.position.distanceTo(group.center) * 2.2);
+  const offset = camera.position.clone().sub(controls.target).setLength(radius + 10);
+  controls.target.copy(group.center);
+  camera.position.copy(group.center).add(offset);
+}
+
 function drawBubbles() {
   if (bubbles) { scene.remove(bubbles); bubbles.geometry.dispose(); bubbles = null; }
-  if (state.mode !== "territory" && state.mode !== "sovereignty") return;
+  if (markers) { scene.remove(markers); markers.geometry.dispose(); markers.material.dispose(); markers = null; }
+  const showTerritory = state.mode === "territory" || state.mode === "sovereignty";
+  if (!showTerritory) { labelGroups = []; $("labels").innerHTML = ""; return; }
+  assignOwnerColors();
+  drawLabels(territoryGroups());
   // Sovereignty mode shows held space only, coloured like its legend.
   const entries = [...territorySystems()].map(([id, entry]) => [state.byID.get(id), entry])
     .filter(([system, entry]) => system && (state.mode === "territory" || entry.held));
@@ -204,7 +277,7 @@ function drawBubbles() {
   const matrix = new THREE.Matrix4();
   const bad = new THREE.Color(css("--bad"));
   entries.forEach(([system, entry], index) => {
-    const radius = bubbleRadius(system) * (entry.held ? 1 : 0.8);
+    const radius = Math.max(2.5, bubbleRadius(system)) * (entry.held ? 1 : 0.8);
     matrix.makeScale(radius, radius, radius).setPosition(system.position);
     bubbles.setMatrixAt(index, matrix);
     const key = state.mode === "sovereignty" ? ownerOf(system.id)?.id || `c${entry.corporationID}` : `c${entry.corporationID}`;
@@ -216,6 +289,23 @@ function drawBubbles() {
   bubbles.renderOrder = 2;
   bubbles.frustumCulled = false;
   scene.add(bubbles);
+  // Bright, larger dots on territory systems so they stand out at any zoom.
+  const positions = new Float32Array(entries.length * 3);
+  const colors = new Float32Array(entries.length * 3);
+  entries.forEach(([system, entry], index) => {
+    system.position.toArray(positions, index * 3);
+    const key = state.mode === "sovereignty" ? ownerOf(system.id)?.id || `c${entry.corporationID}` : `c${entry.corporationID}`;
+    const color = entry.contested && state.mode === "territory" ? bad.clone() : ownerColor(key);
+    color.toArray(colors, index * 3);
+  });
+  const geometry2 = new THREE.BufferGeometry();
+  geometry2.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geometry2.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+  markers = new THREE.Points(geometry2, new THREE.PointsMaterial({
+    size: 7, sizeAttenuation: true, vertexColors: true, map: dotTexture(), transparent: true, depthWrite: false,
+  }));
+  markers.renderOrder = 3;
+  scene.add(markers);
 }
 
 function renderLegend() {
@@ -229,9 +319,9 @@ function renderLegend() {
       const owner = ownerOf(system.id);
       if (owner) counts.set(owner.id, { name: owner.name, n: (counts.get(owner.id)?.n || 0) + 1 });
     }
-    const top = [...counts].sort((a, b) => b[1].n - a[1].n).slice(0, 12);
+    const top = [...counts].sort((a, b) => b[1].n - a[1].n).slice(0, 24);
     if (!top.length) rows.push([css("--faint"), "No sovereignty held"]);
-    for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`]);
+    for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`, id]);
   } else if (state.mode === "mining" || state.mode === "kills" || state.mode === "activity") {
     rows.push(...intelLegendRows(state.mode));
   } else if (state.mode === "territory") {
@@ -244,13 +334,15 @@ function renderLegend() {
       .sort((a, b) => corpName(a).localeCompare(corpName(b)));
     for (const id of parties.slice(0, 14)) {
       const open = (state.live?.claims?.[id] || []).length;
-      rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)}: ${heldCount.get(id) || 0} held, ${open}/5 claims`]);
+      rows.push([`#${ownerColor(`c${id}`).getHexString()}`, `${corpName(id)}: ${heldCount.get(id) || 0} held, ${open}/5 claims`, `c${id}`]);
     }
     rows.push([css("--faint"), "Bright: held by sovereignty · dim: claimed · bubbles mark territory"]);
   } else {
     rows.push([css("--accent"), "1 pilot"], [css("--warn"), "100+ pilots"], [css("--faint"), "No pilots"]);
   }
-  $("legend").innerHTML = rows.map(([color, label]) => `<div><i style="background:${esc(color)}"></i>${esc(label)}</div>`).join("");
+  $("legend").innerHTML = rows.map(([color, label, key]) => key
+    ? `<button type="button" class="legend-row" data-owner="${esc(key)}" title="Fly to this territory"><i style="background:${esc(color)}"></i>${esc(label)}</button>`
+    : `<div><i style="background:${esc(color)}"></i>${esc(label)}</div>`).join("");
 }
 
 // ---------------------------------------------------------------- map build
@@ -528,6 +620,13 @@ function bindTerritory(system) {
 }
 
 // ---------------------------------------------------------------- controls
+
+for (const container of [$("legend"), $("labels")]) {
+  container.addEventListener("click", (event) => {
+    const target = event.target.closest("[data-owner]");
+    if (target) flyToOwner(target.dataset.owner);
+  });
+}
 
 for (const button of document.querySelectorAll("[data-mode]")) {
   button.addEventListener("click", () => {
