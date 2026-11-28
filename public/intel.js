@@ -131,7 +131,9 @@ function threatsTab() {
 
 function routeList() {
   if (!ui.intel) return [];
-  return ui.myRoutesOnly ? (ui.intel.corporation?.routes || []).map(([a, b, n, kind]) => [a, b, n, kind, ui.corporationID]) : ui.intel.routes;
+  return ui.myRoutesOnly
+    ? (ui.intel.corporation?.routes || []).map(([a, b, n, kind, path]) => [a, b, n, kind, ui.corporationID, path])
+    : ui.intel.routes;
 }
 
 function tradeTab() {
@@ -142,8 +144,8 @@ function tradeTab() {
     <label class="intel-check"><input type="checkbox" id="routes-mine"${ui.myRoutesOnly ? " checked" : ""}> Only my corporation's routes</label>
     <label class="intel-check"><input type="checkbox" id="routes-map"${ui.routes ? " checked" : ""}> Draw routes on the map</label>
     <p class="muted">Bot cargo runs happening now. Line colours: ${Object.entries(kinds).map(([kind, label]) => `${swatch(kind)}${ctx.esc(label)}`).join(" · ")}.</p>
-    ${routes.length ? `<table><tbody>${routes.slice(0, 50).map(([a, b, count, kind, corpID]) => `
-      <tr><td>${flyLink(a)} → ${flyLink(b)}<br><span class="muted">${swatch(kind)}${ctx.esc(kinds[kind] || kind)} · ${ctx.esc(corpLabel(corpID))}</span></td><td>${count}</td></tr>`).join("")}</tbody></table>`
+    ${routes.length ? `<table><tbody>${routes.slice(0, 50).map(([a, b, count, kind, corpID, path]) => `
+      <tr><td>${flyLink(a)} → ${flyLink(b)}<br><span class="muted">${swatch(kind)}${ctx.esc(kinds[kind] || kind)} · ${ctx.esc(corpLabel(corpID))}${Array.isArray(path) && path.length > 1 ? ` · ${path.length - 1} jump${path.length === 2 ? "" : "s"}` : ""}</span></td><td>${count}</td></tr>`).join("")}</tbody></table>`
       : empty("No cargo runs right now.")}`;
 }
 
@@ -224,13 +226,17 @@ function drawRoutes() {
   if (!ui.routes) return;
   const positions = [];
   const colors = [];
-  for (const [a, b, count, kind] of routeList()) {
-    const from = sys(a);
-    const to = sys(b);
-    if (!from || !to) continue;
+  for (const [a, b, count, kind, , path] of routeList()) {
+    // Follow the stargate route bots fly (older add-ons send only the ends).
+    const stops = (Array.isArray(path) && path.length > 1 ? path : [a, b]).map(sys);
+    if (stops.some((stop) => !stop)) continue;
     const color = new THREE.Color(taskColor(kind)).multiplyScalar(0.55 + Math.min(0.45, count / 20));
-    positions.push(from.position.x, from.position.y, from.position.z, to.position.x, to.position.y, to.position.z);
-    colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    for (let index = 1; index < stops.length; index += 1) {
+      const from = stops[index - 1].position;
+      const to = stops[index].position;
+      positions.push(from.x, from.y, from.z, to.x, to.y, to.z);
+      colors.push(color.r, color.g, color.b, color.r, color.g, color.b);
+    }
   }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(positions), 3));

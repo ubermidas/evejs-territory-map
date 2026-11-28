@@ -74,10 +74,12 @@ soft dots. Zoom in and system names appear beside them; hovering or clicking a
 system shows its region and star class. Star classes come from the Playerbots add-on's static map; an add-on
 built before star classes were added leaves the Stars view grey.
 
-**Trade routes** draws the cargo runs bots are making right now as lines,
-coloured by job: selling, trade runs, hauling, alliance couriers and
-structure deliveries. The Trade tab has the same list, and can show only
-your corporation's routes.
+**Trade routes** draws the cargo runs bots are making right now, coloured by
+job: selling, trade runs, hauling, alliance couriers and structure
+deliveries. Each run follows the stargates the bots actually fly through,
+jump by jump, not a straight line between the two ends. The Trade tab has the
+same list with the number of jumps, and can show only your corporation's
+routes.
 
 **Sidebar tabs.**
 
