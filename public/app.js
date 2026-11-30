@@ -174,6 +174,12 @@ function colorFor(system) {
     return star ? new THREE.Color(star[1]) : dim.multiplyScalar(0.6);
   }
   if (state.mode === "mining" || state.mode === "kills" || state.mode === "activity") return intelColor(system, dim);
+  if (state.mode === "simulated") {
+    // Jobs done on paper out of sight (no player near): more jobs, warmer.
+    const count = state.live?.simulated?.[system.id]?.n || 0;
+    if (!count) return dim;
+    return new THREE.Color(css("--accent")).lerp(new THREE.Color(css("--warn")), Math.min(1, Math.log10(count + 1) / 1.7));
+  }
   if (state.mode === "territory") {
     if (state.live?.contested?.[system.id]) return new THREE.Color(css("--bad"));
     const holder = holderOf(system.id);
@@ -470,6 +476,11 @@ function renderLegend() {
     for (const [id, owner] of top) rows.push([`#${ownerColor(id).getHexString()}`, `${owner.name} (${owner.n})`, id]);
   } else if (state.mode === "mining" || state.mode === "kills" || state.mode === "activity") {
     rows.push(...intelLegendRows(state.mode));
+  } else if (state.mode === "simulated") {
+    const total = Object.values(state.live?.simulated || {}).reduce((sum, row) => sum + (Number(row.n) || 0), 0);
+    if (!total) rows.push([css("--faint"), "No jobs simulated right now"]);
+    else rows.push([css("--accent"), `A few simulated jobs`], [css("--warn"), `Many (${total} in all)`],
+      [css("--faint"), "Bots near players work live, not simulated"]);
   } else if (state.mode === "territory") {
     const claims = Object.entries(state.live?.claims || {}).sort((a, b) => corpName(a[0]).localeCompare(corpName(b[0])));
     if (Object.keys(state.live?.contested || {}).length) rows.push([css("--bad"), `Contested (${Object.keys(state.live.contested).length})`]);
@@ -627,7 +638,7 @@ canvas.addEventListener("pointermove", (event) => {
   const tip = $("tooltip");
   if (!system) { tip.hidden = true; canvas.style.cursor = ""; return; }
   const bots = state.live?.bots?.[system.id]?.length || 0;
-  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span>${system.region ? ` <span class="muted">${esc(system.region)}</span>` : ""}<small>${system.star ? `Class ${system.star} star · ` : ""}${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}${intelTooltip(system)}</small>`;
+  tip.innerHTML = `<strong>${esc(system.name)}</strong> <span class="${secClass(system.sec)}">${system.sec.toFixed(1)}</span>${system.region ? ` <span class="muted">${esc(system.region)}</span>` : ""}<small>${system.star ? `Class ${system.star} star · ` : ""}${bots ? `${bots} pilot${bots === 1 ? "" : "s"}` : "No pilots"}${state.live?.simulated?.[system.id]?.n ? ` · ${state.live.simulated[system.id].n} simulated` : ""}${ownerOf(system.id) ? ` · ${esc(ownerOf(system.id).name)}` : ""}${state.live?.contested?.[system.id] ? " · Contested" : ""}${intelTooltip(system)}</small>`;
   tip.style.left = `${event.offsetX}px`;
   tip.style.top = `${event.offsetY}px`;
   tip.hidden = false;
@@ -656,6 +667,21 @@ function select(system, fly) {
   renderDrawer();
 }
 
+// Jobs this system runs on paper: pilot, job, stage and when it finishes.
+function simulatedHTML(system) {
+  const row = state.live?.simulated?.[system.id];
+  if (!row || !row.n) return "";
+  const when = (ms) => {
+    if (!ms) return "";
+    const minutes = Math.round((ms - Date.now()) / 60_000);
+    return minutes > 0 ? `in ${minutes} min` : "finishing";
+  };
+  return `<h3 class="map-section">Simulated work (${row.n})</h3>
+    <table><tbody>${row.jobs.map(([, name, kind, stage, endsAt]) =>
+      `<tr><td>${esc(name)}<br><span class="muted">${esc(kind)} · ${esc(stage)}</span></td><td>${esc(when(endsAt))}</td></tr>`).join("")}</tbody></table>
+    ${row.n > row.jobs.length ? `<p class="muted">and ${row.n - row.jobs.length} more</p>` : ""}`;
+}
+
 function renderDrawer() {
   const system = state.selected;
   const drawer = $("drawer");
@@ -673,6 +699,7 @@ function renderDrawer() {
         <dt>Sovereignty</dt><dd>${owner ? esc(owner.name) : "<span class=\"muted\">None</span>"}</dd>
         <dt>Pilots</dt><dd>${bots.length}</dd>
       </dl>
+      ${simulatedHTML(system)}
       ${intelDrawerHTML(system)}
       ${territoryHTML(system)}
       <h3 class="map-section">Pilots (${bots.length})</h3>
